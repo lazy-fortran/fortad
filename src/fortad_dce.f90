@@ -21,7 +21,7 @@ module fortad_dce
         FAD_VAR, FAD_INDEX, FAD_ASSIGN, FAD_DO, FAD_END_DO, &
         FAD_IF, FAD_ELSE, FAD_END_IF, FAD_CALL_STMT, &
         FAD_SELECT_TYPE, FAD_TYPE_IS, FAD_CLASS_IS, FAD_CLASS_DEFAULT, &
-        FAD_END_SELECT, &
+        FAD_END_SELECT, FAD_DIRECTIVE, &
         FAD_ALLOCATE, FAD_DEALLOCATE, FAD_MOVE_ALLOC, &
         FAD_INTENT_NONE
     implicit none
@@ -83,6 +83,10 @@ contains
                 end if
                 if (loop_is_dead(p, i, last)) then
                     keep(i:last) = .false.
+                    ! Its directive would otherwise attach to the next loop.
+                    if (i > 1) then
+                        if (p%stmts(i - 1)%kind == FAD_DIRECTIVE) keep(i - 1) = .false.
+                    end if
                     changed = .true.
                     i = last + 1
                 else

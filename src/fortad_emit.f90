@@ -911,7 +911,9 @@ contains
         character(len=*), intent(in) :: indent
         character(len=:), allocatable :: text, acc_text, candidates, reductions
         character(len=:), allocatable :: to_names, tofrom_names, name
+        character(len=:), allocatable :: private_names, first_names
         integer :: do_stmt, end_stmt, depth, i, pos
+        logical :: live_out
 
         text = "!$omp target teams distribute parallel do"
         acc_text = ACC_MARKER//" parallel loop"
@@ -966,11 +968,27 @@ contains
             end do
         end if
 
+        call loop_private_names(p, do_stmt, end_stmt, reductions, &
+            private_names, first_names, live_out)
+        ! A private scalar whose last value is read after the loop would need
+        ! lastprivate, which OpenACC lacks; such a loop stays serial.
+        if (live_out) return
+        if (len(private_names) > 0) then
+            text = text//" private("//private_names//")"
+            acc_text = acc_text//" private("//private_names//")"
+        end if
+        if (len(first_names) > 0) then
+            text = text//" firstprivate("//first_names//")"
+            acc_text = acc_text//" firstprivate("//first_names//")"
+        end if
+
         to_names = ""
         tofrom_names = ""
         if (allocated(p%params)) then
             do i = 1, size(p%params)
                 name = trim(p%params(i))
+                ! A reduction variable is mapped by its reduction clause.
+                if (listed(reductions, name)) cycle
                 if (loop_writes_param(p, do_stmt, end_stmt, name)) then
                     call append_name(tofrom_names, name)
                 else if (loop_reads_param(p, do_stmt, end_stmt, name)) then
@@ -996,6 +1014,225 @@ contains
         call write_directive(b, acc_text, indent, limit, ACC_MARKER)
     end subroutine write_omp_directive
 
+    subroutine loop_private_names(p, do_stmt, end_stmt, reductions, &
+            private_names, first_names, live_out)
+        !! Scalar locals the loop body writes, which each iteration needs its
+        !! own copy of. A scalar read before an unconditional write in the body
+        !! starts from its value before the loop and is firstprivate. The
+        !! loop index of the parallel loop itself is predetermined private.
+        type(fad_proc_t), intent(in) :: p
+        integer, intent(in) :: do_stmt, end_stmt
+        character(len=*), intent(in) :: reductions
+        character(len=:), allocatable, intent(out) :: private_names, first_names
+        logical, intent(out) :: live_out
+        character(len=:), allocatable :: candidates, name
+        integer :: i, k, pos
+
+        candidates = ""
+        do i = do_stmt + 1, end_stmt - 1
+            select case (p%stmts(i)%kind)
+            case (FAD_ASSIGN, FAD_DO)
+                call add_private_candidate(p, p%stmts(i)%target, reductions, &
+                    candidates)
+            case (FAD_CALL_STMT)
+                if (.not. allocated(p%stmts(i)%call_args)) cycle
+                do k = 1, size(p%stmts(i)%call_args)
+                    associate (arg => p%stmts(i)%call_args(k))
+                        if (arg <= 0 .or. arg > p%n_exprs) cycle
+                        if (p%exprs(arg)%kind /= FAD_VAR) cycle
+                        call add_private_candidate(p, p%exprs(arg)%text, &
+                            reductions, candidates)
+                    end associate
+                end do
+            end select
+        end do
+
+        private_names = ""
+        first_names = ""
+        live_out = .false.
+        pos = 1
+        do while (next_name(candidates, pos, name))
+            if (read_before_write(p, do_stmt, end_stmt, name)) then
+                call append_listed(first_names, name)
+            else
+                call append_listed(private_names, name)
+            end if
+            do i = end_stmt + 1, p%n_stmts
+                if (stmt_reads(p, p%stmts(i), name)) live_out = .true.
+            end do
+        end do
+    end subroutine loop_private_names
+
+    subroutine add_private_candidate(p, target, reductions, candidates)
+        type(fad_proc_t), intent(in) :: p
+        character(len=*), intent(in) :: target, reductions
+        character(len=:), allocatable, intent(inout) :: candidates
+        character(len=:), allocatable :: name
+        integer :: di, cut
+
+        name = base_name(target)
+        cut = index(name, "%")
+        if (cut > 0) name = name(:cut - 1)
+        if (len_trim(name) == 0) return
+        if (listed(reductions, name) .or. listed(candidates, name)) return
+        if (allocated(p%params)) then
+            if (any(p%params == name)) return
+        end if
+        di = p%decl_index(name)
+        if (di <= 0) return
+        if (p%decls(di)%is_array .or. p%decls(di)%is_parameter) return
+        call append_name(candidates, name)
+    end subroutine add_private_candidate
+
+    logical function read_before_write(p, do_stmt, end_stmt, name) result(early)
+        !! Whether some iteration may read NAME before writing it. Only a
+        !! write at the top level of the body counts as unconditional.
+        type(fad_proc_t), intent(in) :: p
+        integer, intent(in) :: do_stmt, end_stmt
+        character(len=*), intent(in) :: name
+        integer :: i, depth
+
+        early = .false.
+        depth = 0
+        do i = do_stmt + 1, end_stmt - 1
+            associate (s => p%stmts(i))
+                select case (s%kind)
+                case (FAD_END_DO, FAD_END_IF, FAD_END_SELECT)
+                    depth = depth - 1
+                end select
+                if (stmt_reads(p, s, name)) then
+                    early = .true.
+                    return
+                end if
+                if (s%kind == FAD_DO) then
+                    if (base_name(s%target) == trim(name)) return
+                end if
+                if (s%kind == FAD_ASSIGN .and. depth == 0) then
+                    if (trim(s%target) == trim(name)) return
+                end if
+                select case (s%kind)
+                case (FAD_DO, FAD_IF, FAD_SELECT_TYPE)
+                    depth = depth + 1
+                end select
+            end associate
+        end do
+    end function read_before_write
+
+    logical function stmt_reads(p, s, name) result(found)
+        type(fad_proc_t), intent(in) :: p
+        type(fad_stmt_t), intent(in) :: s
+        character(len=*), intent(in) :: name
+        integer :: k
+
+        found = .false.
+        select case (s%kind)
+        case (FAD_ASSIGN)
+            found = expression_mentions(p, s%value, name)
+            if (.not. found .and. allocated(s%target)) then
+                ! Subscripts, and the earlier value of a partially assigned
+                ! object, are reads.
+                if (base_name(s%target) /= trim(s%target) .or. &
+                    index(s%target, "%") > 0) then
+                    found = text_mentions(s%target, name)
+                end if
+            end if
+        case (FAD_IF, FAD_SELECT_TYPE)
+            found = expression_mentions(p, s%value, name)
+        case (FAD_DO)
+            found = expression_mentions(p, s%lo, name) .or. &
+                expression_mentions(p, s%hi, name) .or. &
+                expression_mentions(p, s%step, name)
+        case (FAD_CALL_STMT)
+            if (allocated(s%call_args)) then
+                do k = 1, size(s%call_args)
+                    if (expression_mentions(p, s%call_args(k), name)) then
+                        found = .true.
+                        return
+                    end if
+                end do
+            end if
+        case (FAD_ALLOCATE, FAD_DEALLOCATE, FAD_MOVE_ALLOC)
+            ! Conservative: any statement naming it may read it.
+            found = text_mentions(stmt_text(p, s), name)
+        end select
+    end function stmt_reads
+
+    function stmt_text(p, s) result(text)
+        type(fad_proc_t), intent(in) :: p
+        type(fad_stmt_t), intent(in) :: s
+        character(len=:), allocatable :: text
+        type(buffer_t) :: line
+
+        call write_stmt(line, p, s)
+        text = line%str()
+    end function stmt_text
+
+    logical function text_mentions(text, name) result(found)
+        !! Whole-word, case-insensitive occurrence of NAME in TEXT.
+        character(len=*), intent(in) :: text, name
+        character(len=len(text)) :: haystack
+        character(len=len_trim(name)) :: needle
+        integer :: start, at, n, i
+
+        found = .false.
+        n = len_trim(name)
+        if (n == 0) return
+        do i = 1, len(text)
+            haystack(i:i) = lower_ascii(text(i:i))
+        end do
+        do i = 1, n
+            needle(i:i) = lower_ascii(name(i:i))
+        end do
+        start = 1
+        do
+            at = index(haystack(start:), needle)
+            if (at == 0) return
+            at = start + at - 1
+            if (.not. word_char_at(text, at - 1) .and. &
+                .not. word_char_at(text, at + n)) then
+                found = .true.
+                return
+            end if
+            start = at + 1
+        end do
+    end function text_mentions
+
+    logical function word_char_at(text, i) result(yes)
+        character(len=*), intent(in) :: text
+        integer, intent(in) :: i
+        character :: c
+
+        yes = .false.
+        if (i < 1 .or. i > len(text)) return
+        c = lower_ascii(text(i:i))
+        yes = (c >= "a" .and. c <= "z") .or. (c >= "0" .and. c <= "9") .or. &
+            c == "_"
+    end function word_char_at
+
+    logical function listed(list, name) result(found)
+        character(len=*), intent(in) :: list, name
+        character(len=:), allocatable :: item
+        integer :: pos
+
+        found = .false.
+        pos = 1
+        do while (next_name(list, pos, item))
+            if (item == trim(name)) then
+                found = .true.
+                return
+            end if
+        end do
+    end function listed
+
+    subroutine append_listed(list, name)
+        !! Clause lists keep a blank after each comma so a long one can wrap.
+        character(len=:), allocatable, intent(inout) :: list
+        character(len=*), intent(in) :: name
+
+        if (len(list) > 0) list = list//", "
+        list = list//trim(name)
+    end subroutine append_listed
+
     logical function next_name(list, pos, name) result(found)
         character(len=*), intent(in) :: list
         integer, intent(inout) :: pos
@@ -1011,7 +1248,7 @@ contains
             end if
             if (pos > len_trim(list)) return
             start = pos
-            comma = index(list(pos:), ",")
+            comma = scan(list(pos:), ",|")
             if (comma == 0) then
                 name = trim(list(start:))
                 pos = len(list) + 1

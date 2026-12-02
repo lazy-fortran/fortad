@@ -13,6 +13,7 @@ module fortad
     !! Nothing else is required: no annotations in the primal, no plugin, no
     !! build-system change. The returned text is standard Fortran.
     use fortad_ir, only: fad_proc_t
+    use fortad_directive, only: drop_directives
     use fortad_lower, only: lower_source, lower_status_t
     use fortad_forward, only: differentiate_forward, forward_spec_t, &
         forward_status_t
@@ -280,6 +281,7 @@ contains
             res%message = lstat%message
             return
         end if
+        call drop_directives(primal)
 
         width = 1
         do i = 1, size(independents)
@@ -427,6 +429,7 @@ contains
             res%message = lstat%message
             return
         end if
+        call drop_directives(primal)
 
         width = 1
         do i = 1, size(independents)

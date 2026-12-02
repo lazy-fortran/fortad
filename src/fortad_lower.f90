@@ -23,6 +23,7 @@ module fortad_lower
         inherit_module_uses
     use fortad_lower_statements, only: rewrite_associate_aliases
     use fortad_lower_types, only: lower_status_t
+    use fortad_directive, only: check_directives
     implicit none
     private
 
@@ -471,6 +472,8 @@ contains
             call inline_reachable(res%arena, chosen, source, proc, status)
             if (.not. status%ok) return
         end if
+        call check_directives(proc, status)
+        if (.not. status%ok) return
 
         status%ok = .true.
         status%message = ""
