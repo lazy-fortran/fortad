@@ -5,7 +5,7 @@ module fortad_lower_statements
         call_or_subscript_node, declaration_node, do_loop_node, if_node, &
         parameter_declaration_node, subroutine_call_node, use_statement_node, &
         comment_node, allocate_statement_node, deallocate_statement_node, &
-        pointer_assignment_node, return_node, get_source_line
+        pointer_assignment_node, return_node, get_source_line, directive_node
     use fortfront_compiler, only: get_select_type_info, get_type_guard_info, &
         get_declaration_initializer, get_array_literal_elements, &
         component_access_query_t, query_component_access, query_derived_type, &
@@ -43,6 +43,7 @@ module fortad_lower_statements
         FAD_SELECT_TYPE, FAD_TYPE_IS, FAD_CLASS_IS, FAD_CLASS_DEFAULT, &
         FAD_END_SELECT, FAD_ALLOCATE, FAD_DEALLOCATE, FAD_MOVE_ALLOC
     use fortad_lower_types, only: lower_status_t
+    use fortad_directive, only: lower_directive
     use fortad_use_store, only: ensure_use_capacity
     use fortad_emit, only: emit_expr
     use frontend_compiler_queries, only: storage_query_t, query_storage, &
@@ -174,6 +175,9 @@ contains
         select type (n => arena%entries(idx)%node)
             type is (comment_node)
             return
+
+            type is (directive_node)
+            call lower_directive(n%text, n%line, proc, status)
 
             type is (import_statement_node)
             ! IMPORT is specification-only metadata for an interface body.

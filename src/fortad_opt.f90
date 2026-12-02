@@ -2050,6 +2050,9 @@ contains
         integer :: e
 
         s = trim(adjustl(text))
+        ! A kind suffix such as `_dp` is not part of the value.
+        e = index(s, "_")
+        if (e > 1) s = s(1:e - 1)
         e = scan(s, "dDeE")
         if (e > 1) s = s(1:e - 1)
         yes = .false.

@@ -48,7 +48,9 @@ $ fo exec fortad --mode hessian --indep x --module rosenbrock_hvp \
 
 `fad_hvp` first emits a VJP and then differentiates that source in forward
 mode. Seed the independent tangents with `v` and the objective cotangent with
-one. The tangents of the returned independent adjoints are `Hv`.
+one. The tangents of the returned independent adjoints are `Hv`. A batch loop
+that the VJP marks parallel stays parallel in the HVP, with the tangent of
+each reduction variable added to its reduction.
 
 The HVP interface accepts one direction. A dense Hessian therefore needs one
 call per unit direction. Sparse recovery needs one call per color. There is no

@@ -15,6 +15,7 @@ module fortad_forward
         FAD_INTENT_OUT, FAD_INTENT_INOUT, FAD_INTENT_NONE, &
         FAD_SELECT_TYPE, FAD_TYPE_IS, FAD_CLASS_IS, FAD_CLASS_DEFAULT, &
         FAD_END_SELECT, FAD_ALLOCATE, FAD_DEALLOCATE, FAD_MOVE_ALLOC, &
+        FAD_DIRECTIVE, &
         copy_decl
     use fortad_rules, only: jvp_binop, jvp_unop, jvp_call, has_rule
     use fortad_registry, only: call_rule_has, call_rule_lines, &
@@ -1385,6 +1386,13 @@ contains
                         suffix, vector, status)
                     if (.not. status%ok) return
 
+                case (FAD_DIRECTIVE)
+                    s%kind = FAD_DIRECTIVE
+                    s%value = 0
+                    s%target = with_tangent_reductions(primal, ps%target, &
+                        active, suffix)
+                    ignored = tangent%add_stmt(s)
+
                 case (FAD_END_SELECT)
                     if (inner_select_open) then
                         s%kind = FAD_END_SELECT
@@ -1904,6 +1912,32 @@ contains
         character(len=:), allocatable :: name
         name = fad_suffix_name(target, suffix, vector)
     end function tangent_name
+
+    function with_tangent_reductions(primal, directive, active, suffix) &
+            result(text)
+        !! A sum into an active scalar is a sum into its tangent as well.
+        type(fad_proc_t), intent(in) :: primal
+        character(len=*), intent(in) :: directive, suffix
+        logical, intent(in) :: active(:)
+        character(len=:), allocatable :: text, name
+        integer :: start, bar
+
+        text = directive
+        start = index(directive, "|")
+        if (start == 0) return
+        do while (start <= len(directive))
+            bar = index(directive(start + 1:), "|")
+            if (bar == 0) then
+                name = directive(start + 1:)
+                start = len(directive) + 1
+            else
+                name = directive(start + 1:start + bar - 1)
+                start = start + bar
+            end if
+            if (decl_active(primal, primal%decl_index(name), active)) &
+                text = text//"|"//name//suffix
+        end do
+    end function with_tangent_reductions
 
     logical function decl_active(p, di, active) result(yes)
         type(fad_proc_t), intent(in) :: p

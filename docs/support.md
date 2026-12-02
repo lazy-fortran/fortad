@@ -26,7 +26,7 @@ refused construct named in `message`; the CLI prints the same diagnostic.
 | Abstract/deferred hierarchy | fixed-dispatch JVP/VJP for statically known bindings and direct polymorphic dispatch with exactly one FortFront-proven concrete target |
 | Complex JVP/VJP | real-coordinate `conjg`, `real`, `aimag`, `cmplx`, `abs`, multiplication, and division; bounded real-objective VJP through `real(z)`/`dble(z)` |
 | Aliasing and sections | bounded rank-one/rank-two contiguous range sections plus literal unique `INTEGER, PARAMETER` vector subscripts on explicit-shape arrays. Named refusals cover aliases, dynamic/duplicate/out-of-range vectors, vector-plus-range sections, and noncontiguous or computed sections |
-| GPU directives | one-level fused positive reduction adjoints through OpenMP target and OpenACC |
+| GPU directives | one-level fused positive reduction adjoints through OpenMP target and OpenACC; input `parallel do`/`parallel loop` directives with additive reductions, carried through forward mode and HVPs |
 
 ## Vector mode
 

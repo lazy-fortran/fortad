@@ -9,11 +9,19 @@ program test_batch_adjoint_oracle
     !! that was silently wrong in its x and y components. The Hessian is the
     !! forward pass over that adjoint, whose own temporaries must not be
     !! reused by the second pass.
-    use fortad, only: fad_vjp, fad_jvp, fad_result_t
+    !!
+    !! The batch loop of both products carries OpenMP directives. Run on four
+    !! threads, a long batch must reproduce the serial products: the gradient
+    !! of the directive-free adjoint, and its forward pass composed by hand.
+    !! A primal whose loop carries its own OpenMP directive gives the same
+    !! tangent and Hessian.
+    use fortad, only: fad_vjp, fad_jvp, fad_hvp, fad_result_t
     implicit none
 
     character(len=1), parameter :: nl = achar(10)
-    type(fad_result_t) :: vjp, hvp
+    type(fad_result_t) :: vjp, hvp, vjp_serial, hvp_hand
+    type(fad_result_t) :: jvp, jvp_omp, hvp_omp, refused
+    character(len=:), allocatable :: source_omp
     character(len=:), allocatable :: dir, source, adjoint
     integer :: stat, unit, failures
 
@@ -54,12 +62,38 @@ program test_batch_adjoint_oracle
         print *, "FAIL: vjp generation failed: ", vjp%message
         error stop 1
     end if
-    ! The offload directives of the adjoint are not Fortran statements the
-    ! forward pass reads; the composition is the one fad_hvp performs.
-    adjoint = without_directives(vjp%code)
-    hvp = fad_jvp(adjoint, ["z"], name="energy_hvp")
+    hvp = fad_hvp(source, ["z"], name="energy_hvp")
     if (.not. hvp%ok) then
-        print *, "FAIL: forward pass over the adjoint failed: ", hvp%message
+        print *, "FAIL: hvp generation failed: ", hvp%message
+        error stop 1
+    end if
+    vjp_serial = fad_vjp(source, ["z"], name="energy_vjp_serial")
+    if (.not. vjp_serial%ok) then
+        print *, "FAIL: serial vjp generation failed: ", vjp_serial%message
+        error stop 1
+    end if
+    adjoint = without_directives(vjp_serial%code)
+    hvp_hand = fad_jvp(adjoint, ["z"], name="energy_hvp_hand")
+    if (.not. hvp_hand%ok) then
+        print *, "FAIL: forward pass over the serial adjoint failed: ", &
+            hvp_hand%message
+        error stop 1
+    end if
+
+    source_omp = with_directive(source, &
+        "    !$omp parallel do reduction(+:y) private(x, yy, s, w)")
+    jvp = fad_jvp(source, ["z"], name="energy_jvp")
+    jvp_omp = fad_jvp(source_omp, ["z"], name="energy_jvp_omp")
+    hvp_omp = fad_hvp(source_omp, ["z"], name="energy_hvp_omp")
+    if (.not. (jvp%ok .and. jvp_omp%ok .and. hvp_omp%ok)) then
+        print *, "FAIL: products of the OpenMP primal failed: ", jvp_omp%message, &
+            hvp_omp%message
+        error stop 1
+    end if
+    refused = fad_hvp(with_directive(source, "    !$omp parallel do schedule(static)"), &
+        ["z"])
+    if (refused%ok .or. index(refused%message, "'schedule'") == 0) then
+        print *, "FAIL: a dropped schedule clause was not refused by name"
         error stop 1
     end if
 
@@ -67,19 +101,25 @@ program test_batch_adjoint_oracle
     write (unit, '(a)') source
     write (unit, '(a)') vjp%code
     write (unit, '(a)') hvp%code
+    write (unit, '(a)') adjoint
+    write (unit, '(a)') hvp_hand%code
+    write (unit, '(a)') jvp%code
+    write (unit, '(a)') jvp_omp%code
+    write (unit, '(a)') hvp_omp%code
     close (unit)
     open (newunit=unit, file=dir//"/driver.f90", status="replace", action="write")
     write (unit, '(a)') driver_text()
     close (unit)
 
-    call execute_command_line("cd "//dir//" && gfortran -O2 -o run generated.f90 "// &
+    call execute_command_line("cd "//dir//" && gfortran -O2 -fopenmp -o run generated.f90 "// &
         "driver.f90 > build.log 2>&1", exitstat=stat)
     if (stat /= 0) then
         print *, "FAIL: generated code did not compile"
         call show_file(dir//"/build.log")
         error stop 1
     end if
-    call execute_command_line("cd "//dir//" && ./run > out.txt 2>&1", exitstat=stat)
+    call execute_command_line("cd "//dir//" && OMP_NUM_THREADS=4 ./run > out.txt 2>&1", &
+        exitstat=stat)
     if (stat /= 0) then
         print *, "FAIL: oracle mismatch"
         call show_file(dir//"/out.txt")
@@ -88,6 +128,16 @@ program test_batch_adjoint_oracle
     print *, "test_batch_adjoint_oracle: passed"
 
 contains
+
+    function with_directive(code, directive) result(out)
+        !! CODE with DIRECTIVE on the line before its loop.
+        character(len=*), intent(in) :: code, directive
+        character(len=:), allocatable :: out
+        integer :: at
+
+        at = index(code, "    do i = 1, n")
+        out = code(:at - 1)//directive//nl//code(at:)
+    end function with_directive
 
     function without_directives(code) result(out)
         character(len=*), intent(in) :: code
@@ -121,6 +171,10 @@ contains
             "    integer, parameter :: n = 2"//nl// &
             "    real(8) :: r(n), z(n, 8), zp(n, 8), g(n, 8), gp(n, 8), gm(n, 8)"//nl// &
             "    real(8) :: dz(n, 8), hd(n, 8), gb(n, 8), y, yp, ym, yd, h, fd"//nl// &
+            "    integer, parameter :: m = 20000"//nl// &
+            "    real(8), allocatable :: rm(:), zm(:, :), dm(:, :), g1(:, :), g2(:, :)"//nl// &
+            "    real(8), allocatable :: h1(:, :), h2(:, :)"//nl// &
+            "    real(8) :: y2, yd2"//nl// &
             "    integer :: i, j"//nl// &
             "    logical :: bad"//nl// &
             "    bad = .false."//nl// &
@@ -164,6 +218,41 @@ contains
             "            bad = .true."//nl// &
             "        end if"//nl// &
             "    end do"//nl// &
+            "    allocate (rm(m), zm(m, 8), dm(m, 8), g1(m, 8), g2(m, 8), h1(m, 8), &"//nl// &
+            "        h2(m, 8))"//nl// &
+            "    do i = 1, m"//nl// &
+            "        rm(i) = 1.5d0 + 0.3d0*cos(0.1d0*i)"//nl// &
+            "        do j = 1, 8"//nl// &
+            "            zm(i, j) = 0.4d0*sin(1.3d0*i + 0.7d0*j)"//nl// &
+            "            dm(i, j) = cos(0.9d0*i - 0.3d0*j)"//nl// &
+            "        end do"//nl// &
+            "    end do"//nl// &
+            "    call energy_vjp(m, rm, zm, y, 1.0d0, g1)"//nl// &
+            "    call energy_vjp_serial(m, rm, zm, y2, 1.0d0, g2)"//nl// &
+            "    if (maxval(abs(g1 - g2)) > 1.0d-13*maxval(abs(g2)) .or. &"//nl// &
+            "        abs(y - y2) > 1.0d-12*abs(y2)) then"//nl// &
+            "        print *, 'threaded gradient', abs(y - y2), maxval(abs(g1 - g2))"//nl// &
+            "        bad = .true."//nl// &
+            "    end if"//nl// &
+            "    call energy_hvp(m, rm, zm, dm, y, yd, 1.0d0, g1, h1)"//nl// &
+            "    call energy_hvp_hand(m, rm, zm, dm, y2, yd2, 1.0d0, g2, h2)"//nl// &
+            "    if (maxval(abs(h1 - h2)) > 1.0d-13*maxval(abs(h2)) .or. &"//nl// &
+            "        abs(yd - yd2) > 1.0d-12*abs(yd2)) then"//nl// &
+            "        print *, 'threaded Hessian', abs(yd - yd2), maxval(abs(h1 - h2))"//nl// &
+            "        bad = .true."//nl// &
+            "    end if"//nl// &
+            "    call energy_hvp_omp(m, rm, zm, dm, y, yd, 1.0d0, g1, h1)"//nl// &
+            "    if (maxval(abs(h1 - h2)) > 1.0d-13*maxval(abs(h2)) .or. &"//nl// &
+            "        abs(yd - yd2) > 1.0d-12*abs(yd2)) then"//nl// &
+            "        print *, 'Hessian of the OpenMP primal', maxval(abs(h1 - h2))"//nl// &
+            "        bad = .true."//nl// &
+            "    end if"//nl// &
+            "    call energy_jvp(m, rm, zm, dm, y2, yd2)"//nl// &
+            "    call energy_jvp_omp(m, rm, zm, dm, y, yd)"//nl// &
+            "    if (abs(y - y2) > 1.0d-12*abs(y2) .or. abs(yd - yd2) > 1.0d-12*abs(yd2)) then"//nl// &
+            "        print *, 'tangent of the OpenMP primal', abs(y - y2), abs(yd - yd2)"//nl// &
+            "        bad = .true."//nl// &
+            "    end if"//nl// &
             "    if (bad) error stop 1"//nl// &
             "end program driver"//nl
     end function driver_text
