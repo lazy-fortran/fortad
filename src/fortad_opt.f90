@@ -1305,10 +1305,12 @@ contains
         !! Rename multiply-assigned scalars in one loop body.
         type(fad_proc_t), intent(inout) :: p
         integer, intent(inout) :: first, last
-        character(len=64) :: names(64)
-        integer :: counts(64), n_names
+        character(len=64), allocatable :: names(:)
+        integer, allocatable :: counts(:)
+        integer :: n_names
         integer :: j, k
 
+        allocate (names(64), counts(64))
         n_names = 0
         do j = first + 1, last - 1
             if (p%stmts(j)%kind /= FAD_ASSIGN) cycle
@@ -1327,9 +1329,16 @@ contains
 
     subroutine bump(names, counts, n, name)
         !! Count one occurrence of a name.
-        character(len=64), intent(inout) :: names(:)
-        integer, intent(inout) :: counts(:), n
+        !!
+        !! The lists grow: a body with more scalars than they held used to
+        !! leave the rest unrenamed, and passes after renaming assume single
+        !! assignment.
+        character(len=64), allocatable, intent(inout) :: names(:)
+        integer, allocatable, intent(inout) :: counts(:)
+        integer, intent(inout) :: n
         character(len=*), intent(in) :: name
+        character(len=64), allocatable :: more_names(:)
+        integer, allocatable :: more_counts(:)
         integer :: i
 
         do i = 1, n
@@ -1338,7 +1347,13 @@ contains
                 return
             end if
         end do
-        if (n >= size(names)) return
+        if (n >= size(names)) then
+            allocate (more_names(2*size(names)), more_counts(2*size(names)))
+            more_names(1:n) = names(1:n)
+            more_counts(1:n) = counts(1:n)
+            call move_alloc(more_names, names)
+            call move_alloc(more_counts, counts)
+        end if
         n = n + 1
         names(n) = name
         counts(n) = 1
@@ -2132,8 +2147,11 @@ contains
                 ! element must not be read outside its own accumulations.
                 if (other_use(p, first, last, base, target_text)) cycle
 
-                n_named = n_named + 1
-                write (label, '(a,i0)') "fad_e", n_named
+                do
+                    n_named = n_named + 1
+                    write (label, '(a,i0)') "fad_e", n_named
+                    if (p%decl_index(trim(label)) == 0) exit
+                end do
                 call rewrite_element(p, first, last, target_text, trim(label), &
                                      hit_first, hit_last, base)
                 again = .true.
@@ -2673,8 +2691,11 @@ contains
                         j = j + 1
                         cycle
                     end if
-                    n_hoisted = n_hoisted + 1
-                    write (label, '(a,i0)') "fad_c", n_hoisted
+                    do
+                        n_hoisted = n_hoisted + 1
+                        write (label, '(a,i0)') "fad_c", n_hoisted
+                        if (p%decl_index(trim(label)) == 0) exit
+                    end do
                     d = p%decls(decl_i)
                     d%name = trim(label)
                     d%intent = FAD_INTENT_NONE
@@ -2899,8 +2920,13 @@ contains
             decl_i = node_type_decl(p, best)
             if (decl_i == 0) exit
 
-            n_named = n_named + 1
-            write (label, '(a,i0)') "fad_s", n_named
+            ! A forward pass over a generated adjoint finds that adjoint's
+            ! temporaries already declared; reusing one aliases two values.
+            do
+                n_named = n_named + 1
+                write (label, '(a,i0)') "fad_s", n_named
+                if (p%decl_index(trim(label)) == 0) exit
+            end do
             call name_subexpression(p, first, last, best, trim(label), decl_i)
             call refresh_loop_extent(p, first, last)
             again = .true.
@@ -3233,6 +3259,11 @@ contains
         di = p%decl_index(array)
         if (di == 0) return
         write (label, '(a,i0)') "fad_p", tag
+        k = 0
+        do while (p%decl_index(trim(label)) /= 0)
+            k = k + 1
+            write (label, '(a,i0,a,i0)') "fad_p", tag, "_", k
+        end do
         d = p%decls(di)
         d%name = trim(label)
         d%intent = FAD_INTENT_NONE
@@ -3401,8 +3432,11 @@ contains
 
         di = p%decl_index(name)
         if (di == 0) return
-        n_snap = n_snap + 1
-        write (label, '(a,i0)') "fad_r", n_snap
+        do
+            n_snap = n_snap + 1
+            write (label, '(a,i0)') "fad_r", n_snap
+            if (p%decl_index(trim(label)) == 0) exit
+        end do
         d = p%decls(di)
         d%name = trim(label)
         d%intent = FAD_INTENT_NONE
