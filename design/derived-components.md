@@ -42,12 +42,12 @@ as a second `soldat_b` dummy and the whole derived object is never selected as
 active. The contract is deliberately narrow: the component must be concrete
 and intrinsic `REAL`, non-allocatable, non-pointer, non-`TARGET`,
 non-polymorphic, non-global, and written exactly once. The independent
-[`test_component_dependent_vjp_oracle.f90`](../../test/test_component_dependent_vjp_oracle.f90)
+[`test_component_dependent_vjp_oracle.f90`](../test/test_component_dependent_vjp_oracle.f90)
 compiles and runs both explicit API and automatic CLI VJPs, checks the hand
 derivative and adjoint identity, and verifies whole-object refusal.
 
 The executable contract is
-[`test_derived_component_oracle.f90`](../../test/test_derived_component_oracle.f90).
+[`test_derived_component_oracle.f90`](../test/test_derived_component_oracle.f90).
 It checks generated JVP and VJP code against a hand derivative, central finite
 differences, and the adjoint identity. Its value type includes an inherited
 real field, a nested real field, a real array, and an integer tag. No derivative
@@ -58,4 +58,4 @@ object. Allocation and
 deallocation, pointer aliases, polymorphic ownership, procedure components,
 and active character/logical components remain explicit P7.2--P8 boundaries.
 Runtime dispatch is covered separately by the
-[`select type` oracle](../../test/test_runtime_select_type_oracle.f90).
+[`select type` oracle](../test/test_runtime_select_type_oracle.f90).

@@ -24,7 +24,7 @@ d conjg(z) = conjg(z_d)
 ```
 
 and the ordinary product and quotient rules. The independent behavioral
-oracle is [`test_complex_intrinsic_oracle.f90`](../../test/test_complex_intrinsic_oracle.f90).
+oracle is [`test_complex_intrinsic_oracle.f90`](../test/test_complex_intrinsic_oracle.f90).
 it compiles the generated routine, checks the hand derivative, and checks a
 central difference in a complex direction.
 
@@ -33,7 +33,7 @@ The projection path is deliberately narrow. Complex arithmetic, `abs`,
 boundaries until their real-coordinate transpose rules are implemented. This
 prevents a real-only seed from being mistaken for a complete complex Jacobian.
 The positive projection path is checked by
-[`test_complex_reverse_oracle.f90`](../../test/test_complex_reverse_oracle.f90),
+[`test_complex_reverse_oracle.f90`](../test/test_complex_reverse_oracle.f90),
 which compiles the generated VJP and compares a hand derivative, central
 finite differences, and the real adjoint identity
 `Re(conjg(z_b) dz) = y_b dy`.

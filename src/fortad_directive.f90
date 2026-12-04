@@ -14,7 +14,7 @@ module fortad_directive
     public :: lower_directive, check_directives, drop_directives
     public :: LOOP_DIRECTIVE
 
-    !! Canonical IR form: this head, then `|name` per reduction variable.
+    !> Canonical IR form: this head, then `|name` per reduction variable.
     character(len=*), parameter :: LOOP_DIRECTIVE = &
         "!"//achar(36)//"omp parallel do"
     character(len=*), parameter :: OPEN_MARK = "&"

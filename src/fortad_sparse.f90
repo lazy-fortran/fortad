@@ -56,7 +56,7 @@ contains
         type(sparsity_t), intent(in) :: pattern
         integer, allocatable, intent(out) :: colour(:)
         integer, intent(out) :: n_colours
-        !! 0 on success, nonzero when the pattern is malformed.
+        !> 0 on success, nonzero when the pattern is malformed.
         integer, intent(out), optional :: stat
         integer, allocatable :: order(:), forbidden(:)
         integer, allocatable :: row_start(:), row_cols(:)
@@ -152,7 +152,7 @@ contains
         type(sparsity_t), intent(in) :: pattern
         integer, allocatable, intent(out) :: colour(:)
         integer, intent(out) :: n_colours
-        !! 0 on success, 1 for a malformed pattern, 2 when it is not symmetric.
+        !> 0 on success, 1 for a malformed pattern, 2 when it is not symmetric.
         integer, intent(out), optional :: stat
         integer, allocatable :: order(:), row_start(:), row_cols(:)
         integer :: k, c, col
@@ -273,8 +273,8 @@ contains
         integer, intent(in) :: colour(:)
         real(dp), intent(in) :: compressed(:, :)
         real(dp), allocatable, intent(out) :: values(:)
-        !! 0 on success; 1 when an entry was ambiguous from both directions,
-        !! which means the colouring was not a star colouring.
+        !> 0 on success; 1 when an entry was ambiguous from both directions,
+        !> which means the colouring was not a star colouring.
         integer, intent(out), optional :: stat
         integer, allocatable :: row_start(:), row_cols(:)
         integer :: j, k, i

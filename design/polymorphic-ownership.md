@@ -7,7 +7,7 @@ dummy such as
 the derivative varies an independent scalar. FortAD copies the allocatable
 interface, preserves the `select type` path, and leaves the type tag passive.
 The independent
-[`test_polymorphic_ownership_oracle.f90`](../../test/test_polymorphic_ownership_oracle.f90)
+[`test_polymorphic_ownership_oracle.f90`](../test/test_polymorphic_ownership_oracle.f90)
 checks the hand derivative and a central finite difference for that path.
 
 The bounded active forward case is also supported when a local
@@ -44,7 +44,7 @@ concrete shadow and clear the overwritten component before replaying the
 Read-modify-write forms such as `owner%scale = owner%scale + x` remain a
 precise refusal because this bounded slice has no old-value snapshot. The
 generated-source, numerical, and refusal coverage is in
-[`test_polymorphic_nested_ownership_oracle.f90`](../../test/test_polymorphic_nested_ownership_oracle.f90).
+[`test_polymorphic_nested_ownership_oracle.f90`](../test/test_polymorphic_nested_ownership_oracle.f90).
 
 Reverse replay now extends one step to a fixed-shape one-dimensional holder
 array. A path such as `holders(2)%field%payload` is supported when the holder
@@ -55,7 +55,7 @@ one concrete `TYPE IS` or `CLASS IS` arm consumes it, and one matching final
 only the selected component in that shadow, opens a matching selected
 cotangent, and destroys both the shadow component and primal descriptor after
 reverse propagation. The independent
-[`test_polymorphic_array_ownership_oracle.f90`](../../test/test_polymorphic_array_ownership_oracle.f90)
+[`test_polymorphic_array_ownership_oracle.f90`](../test/test_polymorphic_array_ownership_oracle.f90)
 checks JVP and VJP hand values, a central finite difference, and the adjoint
 identity; the nested ownership oracle also exercises the nested-array VJP.
 
@@ -78,7 +78,7 @@ propagating the store RHS, and then replays the concrete `SOURCE=` component
 back to the active source. This prevents a selected element read after the
 store from being counted again as part of the store seed. The independent
 hand/finite-difference/adjoint oracle is
-[`test_polymorphic_owner_array_component_oracle.f90`](../../test/test_polymorphic_owner_array_component_oracle.f90).
+[`test_polymorphic_owner_array_component_oracle.f90`](../test/test_polymorphic_owner_array_component_oracle.f90).
 
 This is one selected element, not an array lifetime tape. Computed or dynamic
 indices, sections, vector subscripts, rank-two or higher holder paths,

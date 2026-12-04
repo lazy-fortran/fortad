@@ -12,4 +12,4 @@
 
 Initial source-transformation interface, including forward and reverse products,
 Hessian-vector products, sparse recovery, and bounded higher-order propagation.
-See [supported Fortran and limits](docs/support.md) for the implemented subset.
+See [supported Fortran and limits](docs/user/support.md) for the implemented subset.

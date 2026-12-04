@@ -75,10 +75,10 @@ module fortad
     type :: fad_result_t
         !! The outcome of a differentiation.
         logical :: ok = .false.
-        !! Generated Fortran, when `ok`.
+        !> Generated Fortran, when `ok`.
         character(len=:), allocatable :: code
-        !! Why not, when not `ok`. Always names the construct and, where the
-        !! frontend knows it, the line.
+        !> Why not, when not `ok`. Always names the construct and, where the
+        !> frontend knows it, the line.
         character(len=:), allocatable :: message
     end type fad_result_t
 
@@ -123,12 +123,8 @@ contains
         pattern%col_start = 1
     end subroutine empty_public_pattern
 
-    !! Every optional character argument follows one convention: absent, or
-    !! present and blank, both mean "use the default". A caller assembling
-    !! arguments from a command line or a configuration file then passes them
-    !! straight through, instead of branching over which ones it happens to
-    !! have - which is how `--module` came to be silently ignored in forward
-    !! mode.
+    ! Absent and blank optional strings both select the default, so a caller
+    ! can pass command-line values through unchanged.
 
     logical function given(text) result(yes)
         !! Whether an optional character argument was actually supplied.
@@ -157,26 +153,25 @@ contains
         !! tangent statements.
         character(len=*), intent(in) :: source
         character(len=*), intent(in) :: independents(:)
-        !! Name of the generated procedure. Defaults to `<primal>_jvp`.
+        !> Name of the generated procedure. Defaults to `<primal>_jvp`.
         character(len=*), intent(in), optional :: name
-        !! Suffix for tangent variables. Defaults to `_d`.
+        !> Suffix for tangent variables. Defaults to `_d`.
         character(len=*), intent(in), optional :: suffix
-        !! Name of a direction-count dummy argument. Supplying it selects
-        !! **vector mode**: the generated routine carries that many tangent
-        !! directions through a single primal sweep, with the direction axis
-        !! leading every tangent array so it is the contiguous one.
+        !> Name of a direction-count dummy argument. Supplying it selects
+        !> **vector mode**: the generated routine carries that many tangent
+        !> directions through a single primal sweep, with the direction axis
+        !> leading every tangent array so it is the contiguous one.
         character(len=*), intent(in), optional :: n_directions
-        !! Wrap the result in a module of this name. Strongly recommended: the
-        !! consumer then gets a compiler-checked interface instead of an
-        !! external declaration nobody verifies.
+        !> Wrap the result in a module of this name, which gives the caller a
+        !> compiler-checked interface.
         character(len=*), intent(in), optional :: module_name
-        !! Also return the primal value. Default `.true.`.
-        !!
-        !! Set this `.false.` for a tangent-only contract. Everything the primal
-        !! value alone kept alive is then dead and is removed.
+        !> Also return the primal value. Default `.true.`.
+        !>
+        !> Set this `.false.` for a tangent-only contract. Everything the primal
+        !> value alone kept alive is then dead and is removed.
         logical, intent(in), optional :: with_primal
-        !! Which procedure of a multi-procedure source to differentiate.
-        !! Without it, the first one; the others stay available for inlining.
+        !> Which procedure of a multi-procedure source to differentiate.
+        !> Without it, the first one; the others stay available for inlining.
         character(len=*), intent(in), optional :: from
         type(fad_result_t) :: res
         type(fad_proc_t) :: primal, tangent
@@ -247,24 +242,24 @@ contains
         !! seed and returns one adjoint per independent.
         character(len=*), intent(in) :: source
         character(len=*), intent(in) :: independents(:)
-        !! The dependent to differentiate. Defaults to the function result, or
-        !! to the sole `intent(out)` argument.
+        !> The dependent to differentiate. Defaults to the function result, or
+        !> to the sole `intent(out)` argument.
         character(len=*), intent(in), optional :: dependent
-        !! Name of the generated procedure. Defaults to `<primal>_vjp`.
+        !> Name of the generated procedure. Defaults to `<primal>_vjp`.
         character(len=*), intent(in), optional :: name
-        !! Suffix for adjoint variables. Defaults to `_b`.
+        !> Suffix for adjoint variables. Defaults to `_b`.
         character(len=*), intent(in), optional :: suffix
-        !! Wrap the result in a module of this name.
+        !> Wrap the result in a module of this name.
         character(len=*), intent(in), optional :: module_name
-        !! Also return the primal value. Default `.true.`.
-        !!
-        !! Set this `.false.` when only the gradient is wanted. Everything the
-        !! primal value alone kept alive is then dead, and is removed - which
-        !! for a recurrence whose adjoint needs no primal value is the entire
-        !! forward loop.
+        !> Also return the primal value. Default `.true.`.
+        !>
+        !> Set this `.false.` when only the gradient is wanted. Everything the
+        !> primal value alone kept alive is then dead, and is removed - which
+        !> for a recurrence whose adjoint needs no primal value is the entire
+        !> forward loop.
         logical, intent(in), optional :: with_primal
-        !! Which procedure of a multi-procedure source to differentiate.
-        !! Without it, the first one; the others stay available for inlining.
+        !> Which procedure of a multi-procedure source to differentiate.
+        !> Without it, the first one; the others stay available for inlining.
         character(len=*), intent(in), optional :: from
         type(fad_result_t) :: res
         type(fad_proc_t) :: primal, adjoint
@@ -337,28 +332,24 @@ contains
             from) result(res)
         !! Second order: forward mode applied to the generated adjoint.
         !!
-        !! This is **forward-over-reverse**, the standard route to a
-        !! Hessian-vector product, and fortad obtains it by composing with
-        !! itself: it differentiates its own emitted adjoint. Nothing in the
-        !! second pass knows it is running on generated code, which is a useful
-        !! property - if the emitter ever produced Fortran fortad could not read
-        !! back, this would be the first thing to fail.
+        !! This is forward-over-reverse: fortad differentiates its own emitted
+        !! adjoint in forward mode.
         !!
         !! Seed the tangents with the direction `v` and the dependent's adjoint
         !! with one; the tangents of the returned adjoints are `H v`.
         !!
         !! Cost is `O(primal)` per product, independent of the number of
-        !! inputs, which is what makes Newton-Krylov practical.
+        !! inputs.
         character(len=*), intent(in) :: source
         character(len=*), intent(in) :: independents(:)
-        !! The dependent. Defaults as for `fad_vjp`.
+        !> The dependent. Defaults as for `fad_vjp`.
         character(len=*), intent(in), optional :: dependent
-        !! Name of the generated procedure. Defaults to `fad_hvp`.
+        !> Name of the generated procedure. Defaults to `fad_hvp`.
         character(len=*), intent(in), optional :: name
-        !! Wrap the result in a module of this name.
+        !> Wrap the result in a module of this name.
         character(len=*), intent(in), optional :: module_name
-        !! Which procedure of a multi-procedure source to differentiate.
-        !! Without it, the first one; the others stay available for inlining.
+        !> Which procedure of a multi-procedure source to differentiate.
+        !> Without it, the first one; the others stay available for inlining.
         character(len=*), intent(in), optional :: from
         type(fad_result_t) :: res
         type(fad_result_t) :: adjoint
@@ -406,14 +397,14 @@ contains
         !! anything else is refused by name.
         character(len=*), intent(in) :: source
         character(len=*), intent(in) :: independents(:)
-        !! Name of the order dummy argument. Defaults to `order`.
+        !> Name of the order dummy argument. Defaults to `order`.
         character(len=*), intent(in), optional :: order_name
-        !! Name of the generated procedure. Defaults to `<primal>_taylor`.
+        !> Name of the generated procedure. Defaults to `<primal>_taylor`.
         character(len=*), intent(in), optional :: name
-        !! Wrap the result in a module of this name.
+        !> Wrap the result in a module of this name.
         character(len=*), intent(in), optional :: module_name
-        !! Which procedure of a multi-procedure source to differentiate.
-        !! Without it, the first one; the others stay available for inlining.
+        !> Which procedure of a multi-procedure source to differentiate.
+        !> Without it, the first one; the others stay available for inlining.
         character(len=*), intent(in), optional :: from
         type(fad_result_t) :: res
         type(fad_proc_t) :: primal, taylor
@@ -467,7 +458,7 @@ contains
         !! round-tripped primal does not compute what the original computed,
         !! no derivative of it can be trusted.
         character(len=*), intent(in) :: source
-        !! Which procedure of a multi-procedure source to re-emit.
+        !> Which procedure of a multi-procedure source to re-emit.
         character(len=*), intent(in), optional :: from
         type(fad_result_t) :: res
         type(fad_proc_t) :: primal

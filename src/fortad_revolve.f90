@@ -23,13 +23,13 @@ module fortad_revolve
     public :: REV_ADVANCE, REV_TAKESHOT, REV_RESTORE, REV_TURN
     public :: revolve_forward_steps, revolve_min_repetitions
 
-    !! Run the primal forward from `from` to `to`.
+    !> Run the primal forward from `from` to `to`.
     integer, parameter :: REV_ADVANCE = 1
-    !! Save the current state into slot `slot`; it is the state at step `from`.
+    !> Save the current state into slot `slot`; it is the state at step `from`.
     integer, parameter :: REV_TAKESHOT = 2
-    !! Restore the state in slot `slot`, which is the state at step `from`.
+    !> Restore the state in slot `slot`, which is the state at step `from`.
     integer, parameter :: REV_RESTORE = 3
-    !! Take the adjoint of step `from`, whose input state is current.
+    !> Take the adjoint of step `from`, whose input state is current.
     integer, parameter :: REV_TURN = 4
 
     type :: revolve_action_t
@@ -44,7 +44,7 @@ module fortad_revolve
         integer :: n_steps = 0
         integer :: n_slots = 0
         integer :: n_actions = 0
-        !! Forward steps executed, the cost this whole construction minimises.
+        !> Forward steps executed, the cost this whole construction minimises.
         integer :: forward_steps = 0
         type(revolve_action_t), allocatable :: actions(:)
     end type revolve_t
@@ -55,8 +55,8 @@ contains
         !! Build the schedule for `n_steps` steps with `n_slots` checkpoints.
         integer, intent(in) :: n_steps, n_slots
         type(revolve_t), intent(out) :: schedule
-        !! 0 on success; 1 for a nonsensical size; 2 when no slots are offered
-        !! and more than one step is requested.
+        !> 0 on success; 1 for a nonsensical size; 2 when no slots are offered
+        !> and more than one step is requested.
         integer, intent(out), optional :: stat
 
         if (present(stat)) stat = 0

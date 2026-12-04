@@ -13,4 +13,4 @@ pointers and `TARGET` storage, global mutable state, allocatable ownership
 changes, and dynamic type perturbations. These are semantic refusals, not
 compiler failures. The independent analytic, finite-difference, and adjoint
 identity oracle is
-[`test_polymorphic_class_is_oracle.f90`](../../test/test_polymorphic_class_is_oracle.f90).
+[`test_polymorphic_class_is_oracle.f90`](../test/test_polymorphic_class_is_oracle.f90).

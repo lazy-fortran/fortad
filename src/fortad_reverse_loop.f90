@@ -48,25 +48,25 @@ module fortad_reverse_loop
         !! What `analyse_loop` found.
         integer :: status = LOOP_NOT_A_LOOP
         character(len=:), allocatable :: message
-        !! Statement indices of the `do` and its matching `end do`.
+        !> Statement indices of the `do` and its matching `end do`.
         integer :: first = 0, last = 0
-        !! Names accumulated into linearly, and the temporaries recomputed.
+        !> Names accumulated into linearly, and the temporaries recomputed.
         character(len=64), allocatable :: accumulators(:)
         integer :: n_accumulators = 0
         character(len=64), allocatable :: temporaries(:)
         integer :: n_temporaries = 0
-        !! Array-element targets, `c(i)`, written once per iteration.
+        !> Array-element targets, `c(i)`, written once per iteration.
         character(len=64), allocatable :: elements(:)
         integer :: n_elements = 0
-        !! Loop-carried variables whose value must be stored per iteration.
+        !> Loop-carried variables whose value must be stored per iteration.
         character(len=64), allocatable :: carried(:)
         integer :: n_carried = 0
-        !! Carried variables the body is **linear** in. Their adjoint
-        !! coefficient does not depend on their value, so nothing about them
-        !! needs storing or recomputing.
+        !> Carried variables the body is **linear** in. Their adjoint
+        !> coefficient does not depend on their value, so nothing about them
+        !> needs storing or recomputing.
         character(len=64), allocatable :: linear(:)
         integer :: n_linear = 0
-        !! Statement indices of every `do` in the nest, outermost first.
+        !> Statement indices of every `do` in the nest, outermost first.
         integer :: header_stmt(8) = 0
         integer :: n_headers = 0
     end type loop_shape_t

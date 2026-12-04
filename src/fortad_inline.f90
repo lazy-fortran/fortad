@@ -40,15 +40,15 @@ module fortad_inline
     type :: binding_t
         !! What one name inside the callee stands for at this call site.
         character(len=:), allocatable :: name
-        !! The caller expression a dummy argument was bound to, or 0 when the
-        !! name is a local that was merely renamed.
+        !> The caller expression a dummy argument was bound to, or 0 when the
+        !> name is a local that was merely renamed.
         integer :: expr = 0
         character(len=:), allocatable :: renamed
-        !! An optional dummy the call site did not supply. `present` of it is
-        !! false, which is known here and nowhere later.
+        !> An optional dummy the call site did not supply. `present` of it is
+        !> false, which is known here and nowhere later.
         logical :: absent = .false.
-        !! A supplied actual can itself be an optional dummy of the caller.
-        !! Its PRESENT state must survive inlining rather than being folded.
+        !> A supplied actual can itself be an optional dummy of the caller.
+        !> Its PRESENT state must survive inlining rather than being folded.
         logical :: runtime_present = .false.
     end type binding_t
 
@@ -96,9 +96,9 @@ contains
         integer, intent(in) :: n_others
         type(inline_status_t), intent(out) :: status
         integer, parameter :: MAX_ROUNDS = 8
-        !! Total splices before giving up. A self-recursive procedure has no
-        !! finite inlining, and a deep chain can grow faster than it is worth
-        !! following; either way, stopping with a message beats spinning.
+        !> Total splices before giving up. A self-recursive procedure has no
+        !> finite inlining, and a deep chain can grow faster than it is worth
+        !> following; either way, stopping with a message beats spinning.
         integer, parameter :: MAX_SPLICES = 256
         integer :: round, n_inlined, tag
 

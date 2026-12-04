@@ -71,7 +71,7 @@ identity, dynamic ownership, or a per-path allocation-state tape; emitting a
 derivative that reads released or aliased storage would be unsound.
 
 The executable independent oracle is
-[`test_allocation_lifetime_oracle.f90`](../../test/test_allocation_lifetime_oracle.f90).
+[`test_allocation_lifetime_oracle.f90`](../test/test_allocation_lifetime_oracle.f90).
 It compiles and runs primals using local and dummy allocatable arrays, explicit
 allocation, `source=`/`mold=`, a `move_alloc` transfer, and deallocation; then
 compiles the generated JVP and VJPs. It checks hand and central finite
@@ -79,20 +79,20 @@ difference values, the adjoint identity, the retained reverse VJP, the named
 multi-owner refusal, and the global-state boundary.
 
 The automatic-reallocation oracle is
-[`test_auto_realloc_assignment_oracle.f90`](../../test/test_auto_realloc_assignment_oracle.f90).
+[`test_auto_realloc_assignment_oracle.f90`](../test/test_auto_realloc_assignment_oracle.f90).
 It compiles the primal and generated derivatives with gfortran, checks scalar,
 rank-one, and rank-two hand derivatives against central differences, checks
 scalar and rank-two JVP/VJP adjoint identities, and verifies repeated-lifetime
 and rank-three boundary refusals.
 
 The scalar allocatable-component reallocation oracle is
-[`test_allocatable_component_reallocation_oracle.f90`](../../test/test_allocatable_component_reallocation_oracle.f90).
+[`test_allocatable_component_reallocation_oracle.f90`](../test/test_allocatable_component_reallocation_oracle.f90).
 It compiles and runs the primal and generated JVP/VJP with gfortran, checks the
 hand derivative and central finite difference, verifies allocation of both
 derivative component descriptors, and checks the adjoint dot-product identity.
 
 The concrete component `MOVE_ALLOC` oracle is
-[`test_allocatable_component_move_oracle.f90`](../../test/test_allocatable_component_move_oracle.f90).
+[`test_allocatable_component_move_oracle.f90`](../test/test_allocatable_component_move_oracle.f90).
 It compiles and runs generated scalar, rank-one, rank-two, rank-three, and rank-four JVP/VJP code, checks hand
 and central finite-difference derivatives plus the VJP dot-product identity,
 and verifies refusals for polymorphic, rank-five, dynamic-shape, and `TARGET`
@@ -106,7 +106,7 @@ storage path, so the JVP and VJP can replay the same component descriptor in
 the tangent and cotangent shadows. Dynamic or computed owner indices are
 refused because this bounded slice does not record per-element allocation
 identity. The independent
-[`test_indexed_allocatable_component_reallocation_oracle.f90`](../../test/test_indexed_allocatable_component_reallocation_oracle.f90)
+[`test_indexed_allocatable_component_reallocation_oracle.f90`](../test/test_indexed_allocatable_component_reallocation_oracle.f90)
 checks the generated code with gfortran, hand values, central finite
 differences, the adjoint identity, descriptor allocation, and the dynamic
 index refusal.

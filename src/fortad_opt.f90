@@ -37,25 +37,25 @@ module fortad_opt
 
     public :: optimise
 
-    !! Substituting a definition into its use duplicates the definition when the
-    !! use count is above one. That is worth it for a single arithmetic
-    !! operation, whose result the factoring pass can then collapse, and not
-    !! worth it for a large tree. This caps the expression a substitution may
-    !! produce.
+    !> Substituting a definition into its use duplicates the definition when the
+    !> use count is above one. That is worth it for a single arithmetic
+    !> operation, whose result the factoring pass can then collapse, and not
+    !> worth it for a large tree. This caps the expression a substitution may
+    !> produce.
     integer, parameter :: MAX_EXPR_NODES = 96
 
-    !! Rough relative costs, in multiplies. A divide is around four times a
-    !! multiply on current hardware and a transcendental an order more; the
-    !! numbers only have to order the candidates, not predict a cycle count.
+    !> Rough relative costs, in multiplies. A divide is around four times a
+    !> multiply on current hardware and a transcendental an order more; the
+    !> numbers only have to order the candidates, not predict a cycle count.
     integer, parameter :: DIVIDE_COST = 4
     integer, parameter :: CALL_COST = 10
 
-    !! Names the span table holds. A procedure with more distinct names than
-    !! this loses the shortcut and substitution declines rather than guessing.
+    !> Names the span table holds. A procedure with more distinct names than
+    !> this loses the shortcut and substitution declines rather than guessing.
     integer, parameter :: MAX_SPAN = 4096
 
-    !! A hash set of names, so membership is a bucket walk rather than a scan
-    !! of every name the body writes.
+    !> A hash set of names, so membership is a bucket walk rather than a scan
+    !> of every name the body writes.
     integer, parameter :: SET_BUCKETS = 1024
     integer, parameter :: SET_CAPACITY = 8192
 
@@ -66,7 +66,7 @@ module fortad_opt
         integer :: n = 0
     end type name_set_t
 
-    !! Loop invariance per arena node, for the loop last asked about.
+    !> Loop invariance per arena node, for the loop last asked about.
     logical, allocatable :: invariant_of(:)
     type(name_set_t) :: written_set, current_set
     integer :: inv_known = 0, inv_first = -1, inv_last = -1

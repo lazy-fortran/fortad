@@ -38,19 +38,19 @@ result = fad_jvp(source, ["x"])
 ```
 
 The executable boundary is
-[`test_alias_boundary_oracle.f90`](../../test/test_alias_boundary_oracle.f90).
+[`test_alias_boundary_oracle.f90`](../test/test_alias_boundary_oracle.f90).
 It checks both JVP and VJP refusals for `TARGET`, `POINTER`, pointer
 association, a strided section, and unsupported vector subscripts. The
 positive static-vector path is independently checked by
-[`test_constant_vector_subscript_oracle.f90`](../../test/test_constant_vector_subscript_oracle.f90).
+[`test_constant_vector_subscript_oracle.f90`](../test/test_constant_vector_subscript_oracle.f90).
 The positive
 rank-one and rank-two section paths are independently checked against hand
 derivatives, central differences, and the adjoint identity by
-[`test_contiguous_section_oracle.f90`](../../test/test_contiguous_section_oracle.f90)
+[`test_contiguous_section_oracle.f90`](../test/test_contiguous_section_oracle.f90)
 and
-[`test_contiguous_section_rank2_oracle.f90`](../../test/test_contiguous_section_rank2_oracle.f90).
+[`test_contiguous_section_rank2_oracle.f90`](../test/test_contiguous_section_rank2_oracle.f90).
 Plain element writes remain supported.
-[`test_element_target_oracle.f90`](../../test/test_element_target_oracle.f90)
+[`test_element_target_oracle.f90`](../test/test_element_target_oracle.f90)
 checks those against central differences. Storage-identity analysis for
 same-target, different-target, overlapping, and component aliases remains
 P7.3 work.
