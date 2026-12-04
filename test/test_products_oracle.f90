@@ -1,5 +1,5 @@
 program test_products_oracle
-    !! The worked examples in docs/products.md, executed.
+    !! The worked examples in docs/user/products.md, executed.
     !!
     !! Documentation that is not run drifts. Every claim on that page about how
     !! to obtain a product is checked here against an independent computation of

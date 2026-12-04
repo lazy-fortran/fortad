@@ -47,20 +47,20 @@ module fortad_reverse
     type :: reverse_spec_t
         !! What to differentiate, and with respect to what.
         character(len=:), allocatable :: independents(:)
-        !! The single dependent whose adjoint seeds the sweep. Defaults to the
-        !! procedure result, or the sole `intent(out)` argument.
+        !> The single dependent whose adjoint seeds the sweep. Defaults to the
+        !> procedure result, or the sole `intent(out)` argument.
         character(len=:), allocatable :: dependent
-        !! Suffix for adjoint names. `x` becomes `x_b` by default.
+        !> Suffix for adjoint names. `x` becomes `x_b` by default.
         character(len=:), allocatable :: suffix
-        !! Name of the generated procedure. Defaults to `<primal>_vjp`.
+        !> Name of the generated procedure. Defaults to `<primal>_vjp`.
         character(len=:), allocatable :: name
-        !! Whether the generated routine also returns the primal value.
-        !!
-        !! A caller driving an optimiser usually has the primal already, and
-        !! asking for it back forces the whole forward computation to stay
-        !! live. Dropping it lets dead-store elimination remove everything the
-        !! gradient does not need - for a linear recurrence, that is the entire
-        !! forward loop.
+        !> Whether the generated routine also returns the primal value.
+        !>
+        !> A caller driving an optimiser usually has the primal already, and
+        !> asking for it back forces the whole forward computation to stay
+        !> live. Dropping it lets dead-store elimination remove everything the
+        !> gradient does not need - for a linear recurrence, that is the entire
+        !> forward loop.
         logical :: with_primal = .true.
     end type reverse_spec_t
 
@@ -74,40 +74,40 @@ module fortad_reverse
         type(loop_shape_t) :: shape
         character(len=:), allocatable :: var
         integer :: lo = 0, hi = 0, step = 0
-        !! Every level of the nest, outermost first.
+        !> Every level of the nest, outermost first.
         character(len=64), allocatable :: nest_var(:)
         integer, allocatable :: nest_lo(:), nest_hi(:), nest_step(:)
         integer :: n_levels = 0
         character(len=64), allocatable :: accum_names(:)
-        !! Statement indices in the generated procedure of this loop's `do`
-        !! and `end do`, so the adjoint body can be spliced into the same loop.
+        !> Statement indices in the generated procedure of this loop's `do`
+        !> and `end do`, so the adjoint body can be spliced into the same loop.
         integer :: do_stmt = 0
         integer :: end_do_stmt = 0
         character(len=64), allocatable :: body_lhs(:)
         integer, allocatable :: body_rhs(:)
         logical, allocatable :: body_is_accum(:)
-        !! +1 for `s = s + e`, -1 for `s = s - e`, 0 for a temporary,
-        !! ELEMENT_TARGET for `c(i) = e`, CARRIED_TARGET for a taped recurrence.
+        !> +1 for `s = s + e`, -1 for `s = s - e`, 0 for a temporary,
+        !> ELEMENT_TARGET for `c(i) = e`, CARRIED_TARGET for a taped recurrence.
         integer, allocatable :: body_sign(:)
         integer :: n_body = 0
-        !! Text of the tape index expression, e.g. "i - (1) + 1".
+        !> Text of the tape index expression, e.g. "i - (1) + 1".
         character(len=:), allocatable :: tape_index
         logical :: taped = .false.
-        !! Carried variables and the SSA name each holds at the end of the body.
+        !> Carried variables and the SSA name each holds at the end of the body.
         character(len=64), allocatable :: carried_name(:)
         character(len=64), allocatable :: carried_last(:)
-        !! SSA name the carried variable held on entry to the loop.
+        !> SSA name the carried variable held on entry to the loop.
         character(len=64), allocatable :: carried_in(:)
         integer :: n_carried = 0
-        !! How many carried variables actually got a tape.
+        !> How many carried variables actually got a tape.
         integer :: n_taped_carried = 0
     end type loop_record_t
 
-    !! Marker in `body_sign` for an array-element target, distinguishing it
-    !! from a scalar temporary (0) and an accumulation term (+-1).
+    !> Marker in `body_sign` for an array-element target, distinguishing it
+    !> from a scalar temporary (0) and an accumulation term (+-1).
     integer, parameter :: ELEMENT_TARGET = 2
 
-    !! Marker for a loop-carried variable whose per-iteration value is taped.
+    !> Marker for a loop-carried variable whose per-iteration value is taped.
     integer, parameter :: CARRIED_TARGET = 3
 
     integer, parameter :: ORDER_STMT = 1
@@ -119,15 +119,15 @@ module fortad_reverse
     type :: allocation_record_t
         !! One explicitly allocated, simple allocatable owner.
         character(len=:), allocatable :: owner
-        !! For a polymorphic allocatable component, ``owner`` is the concrete
-        !! derived-object shadow base and ``owner_path`` is the component
-        !! descriptor whose lifetime is retained (for example
-        !! ``box%field%payload``).  Keeping both avoids pretending that the
-        !! enclosing derived object owns allocatable storage itself.
+        !> For a polymorphic allocatable component, ``owner`` is the concrete
+        !> derived-object shadow base and ``owner_path`` is the component
+        !> descriptor whose lifetime is retained (for example
+        !> ``box%field%payload``).  Keeping both avoids pretending that the
+        !> enclosing derived object owns allocatable storage itself.
         character(len=:), allocatable :: owner_path
         character(len=:), allocatable :: previous_owner
-        !! A literal selected element such as ``owners(2)`` for an
-        !! allocatable polymorphic owner array.
+        !> A literal selected element such as ``owners(2)`` for an
+        !> allocatable polymorphic owner array.
         character(len=:), allocatable :: selected_owner
         character(len=:), allocatable :: source
         character(len=:), allocatable :: source_type
@@ -153,7 +153,7 @@ module fortad_reverse
         character(len=64), allocatable :: then_lhs(:), else_lhs(:)
         integer, allocatable :: then_rhs(:), else_rhs(:)
         integer :: n_then = 0, n_else = 0
-        !! Merge variables and the arm-local values feeding them.
+        !> Merge variables and the arm-local values feeding them.
         character(len=64), allocatable :: merge_name(:)
         character(len=64), allocatable :: merge_from_then(:)
         character(len=64), allocatable :: merge_from_else(:)
@@ -2563,8 +2563,8 @@ contains
         type(ssa_map_t), intent(inout) :: ssa
         character(len=64), allocatable, intent(out) :: lhs_names(:)
         integer, allocatable, intent(out) :: rhs_exprs(:)
-        !! Whether each record's target is an array element rather than a
-        !! variable. An element is not versioned and its adjoint is a scatter.
+        !> Whether each record's target is an array element rather than a
+        !> variable. An element is not versioned and its adjoint is a scatter.
         logical, allocatable, intent(out) :: is_element(:)
         integer, intent(out) :: n_rec
         type(loop_record_t), allocatable, intent(out) :: loops(:)
@@ -2577,10 +2577,10 @@ contains
         integer, intent(out) :: n_calls
         type(allocation_record_t), allocatable, intent(out) :: allocations(:)
         integer, intent(out) :: n_allocations
-        !! Blocks in forward program order, so the reverse sweep can walk them
-        !! backwards. Reversing all straight-line statements and only then the
-        !! loops and branches is wrong whenever a construct sits between two
-        !! assignments, which it usually does.
+        !> Blocks in forward program order, so the reverse sweep can walk them
+        !> backwards. Reversing all straight-line statements and only then the
+        !> loops and branches is wrong whenever a construct sits between two
+        !> assignments, which it usually does.
         integer, allocatable, intent(out) :: order_kind(:), order_index(:)
         integer, intent(out) :: n_order
         logical, intent(in) :: active(:)
@@ -6545,8 +6545,8 @@ contains
         type(ssa_map_t), intent(in) :: ssa
         integer, intent(inout) :: n_tmp
         integer, intent(out) :: out
-        !! Bind even a bare variable reference. Needed when the caller is about
-        !! to overwrite that variable and still needs its old value.
+        !> Bind even a bare variable reference. Needed when the caller is about
+        !> to overwrite that variable and still needs its old value.
         logical, intent(in), optional :: force
         type(fad_stmt_t) :: s
         type(fad_decl_t) :: d

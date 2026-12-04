@@ -44,8 +44,8 @@ module fortad_affine
 
     public :: collapse_affine_loops
 
-    !! Names a body may track. A body larger than this is not one whose
-    !! carried variable is a scalar recurrence.
+    !> Names a body may track. A body larger than this is not one whose
+    !> carried variable is a scalar recurrence.
     integer, parameter :: MAX_TRACKED = 512
 
 

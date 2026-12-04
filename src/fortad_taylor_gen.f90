@@ -30,11 +30,11 @@ module fortad_taylor_gen
     type :: taylor_spec_t
         !! What to differentiate, and to what order.
         character(len=:), allocatable :: independents(:)
-        !! Name of the order dummy argument. The coefficient arrays are
-        !! declared `(0:order)`, so the caller chooses the order at the call
-        !! site rather than at generation time.
+        !> Name of the order dummy argument. The coefficient arrays are
+        !> declared `(0:order)`, so the caller chooses the order at the call
+        !> site rather than at generation time.
         character(len=:), allocatable :: order_name
-        !! Suffix for Taylor variables. `x` becomes `x_t` by default.
+        !> Suffix for Taylor variables. `x` becomes `x_t` by default.
         character(len=:), allocatable :: suffix
         character(len=:), allocatable :: name
     end type taylor_spec_t

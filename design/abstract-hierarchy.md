@@ -41,18 +41,18 @@ The selector is passive. Receiver components are not differentiated in this
 case.
 
 The compiled oracle
-[`test_abstract_hierarchy_oracle.f90`](../../test/test_abstract_hierarchy_oracle.f90)
+[`test_abstract_hierarchy_oracle.f90`](../test/test_abstract_hierarchy_oracle.f90)
 checks both levels with hand values, central finite differences, and the
 JVP/VJP adjoint identity. The type-bound oracle
-[`test_type_bound_oracle.f90`](../../test/test_type_bound_oracle.f90) adds
+[`test_type_bound_oracle.f90`](../test/test_type_bound_oracle.f90) adds
 hand, finite-difference, and adjoint checks for a statically resolved
 inherited binding. The abstract oracle checks an unresolved deferred binding.
 The direct runtime refusal oracle
-[`test_direct_polymorphic_oracle.f90`](../../test/test_direct_polymorphic_oracle.f90)
+[`test_direct_polymorphic_oracle.f90`](../test/test_direct_polymorphic_oracle.f90)
 checks that two same-file child implementations through direct function and
 subroutine calls are refused in both modes, and that dynamic-type perturbation
 is not silently accepted. The runtime oracle
-[`test_runtime_select_type_oracle.f90`](../../test/test_runtime_select_type_oracle.f90)
+[`test_runtime_select_type_oracle.f90`](../test/test_runtime_select_type_oracle.f90)
 checks an abstract base with deferred `value`, linear/quadratic/cubic child
 bindings, a class-default arm, hand derivatives, finite differences, and the
 JVP/VJP adjoint identity.
@@ -69,7 +69,7 @@ allocation or ownership changes, and perturbations that change the selected
 child remain named refusals. Receiver components remain passive.
 
 The application-shaped direct deferred-binding oracle is
-[`test_abstract_deferred_dispatch_oracle.f90`](../../test/test_abstract_deferred_dispatch_oracle.f90).
+[`test_abstract_deferred_dispatch_oracle.f90`](../test/test_abstract_deferred_dispatch_oracle.f90).
 It compiles a one-child affine model and checks JVP and VJP values, central
 finite differences, and the adjoint identity. It also checks both modes refuse
 the two-child affine/square target set from the

@@ -26,7 +26,7 @@ module fortad_rules
     public :: fad_add, fad_sub, fad_mul, fad_div, fad_neg, fad_lit, fad_real
     public :: fad_raw, fad_pow, fad_pow_int, fad_fn1, fad_fn2, fad_fn3
 
-    !! 2/sqrt(pi), the coefficient in d/dx erf(x).
+    !> 2/sqrt(pi), the coefficient in d/dx erf(x).
     character(len=*), parameter :: ERF_COEFF = "1.1283791670955126"
 
 contains

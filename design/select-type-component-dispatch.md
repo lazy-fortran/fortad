@@ -28,4 +28,4 @@ components, array-valued paths, mutable global selector storage, nested calls,
 and ownership-changing selectors are explicit refusals. FortAD does not fall
 back to the older concrete-receiver resolver for these cases. The independent
 hand/finite-difference/adjoint and refusal oracle is
-[`test_select_type_component_dispatch_oracle.f90`](../../test/test_select_type_component_dispatch_oracle.f90).
+[`test_select_type_component_dispatch_oracle.f90`](../test/test_select_type_component_dispatch_oracle.f90).

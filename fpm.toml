@@ -26,3 +26,29 @@ role = "test-fixture"
 path = "src/fortad_taylor.f90"
 kind = "file"
 role = "test-fixture"
+
+[dev-dependencies]
+fortplot = { git = "https://github.com/lazy-fortran/fortplot.git", rev = "cb87381b596cfc4eda3433cb029750eca6c13498" }
+
+# Builds the listings and figures of the user guide; `fo doc` runs it.
+[[example]]
+name = "rosenbrock_doc"
+source-dir = "example"
+main = "rosenbrock_doc.f90"
+
+[extra.fdoc]
+project = "fortad"
+summary = "Source-transformation automatic differentiation for Fortran"
+project_github = "https://github.com/lazy-fortran/fortad"
+src_dir = ["./src"]
+page_dir = "./docs"
+media_dir = "./build/doc-media"
+output_dir = "./build/doc"
+front_page_file = "README.md"
+display = ["public"]
+source = true
+graph = true
+search = true
+
+[extra.fo.doc]
+examples = ["rosenbrock_doc"]

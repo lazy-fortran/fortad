@@ -16,9 +16,9 @@ aliases, incomplete facts, mismatches, and writable formals bound to
 expressions or sections. It also refuses side-effecting calls and computed
 array actuals at a read-only boundary because the inliner does not replay
 those storage mappings. Refusals name the call line and reason. The original
-boundary oracle is [`test_procedure_call_boundary_oracle.f90`](../../test/test_procedure_call_boundary_oracle.f90);
+boundary oracle is [`test_procedure_call_boundary_oracle.f90`](../test/test_procedure_call_boundary_oracle.f90);
 the scalar computed-actual JVP/VJP and refusal oracle is
-[`test_procedure_call_readonly_actual_oracle.f90`](../../test/test_procedure_call_readonly_actual_oracle.f90).
+[`test_procedure_call_readonly_actual_oracle.f90`](../test/test_procedure_call_readonly_actual_oracle.f90).
 
 ### Scalar computed actuals
 
@@ -42,7 +42,7 @@ The generated routine copies the source `present(y)` branch.  The primal and
 derivative agree on the selected path; `y` is passive unless it is listed as
 an independent.  Keyword arguments are the portable way to omit an optional
 dummy while supplying later outputs.  See
-[`test_optional_oracle.f90`](../../test/test_optional_oracle.f90) for a
+[`test_optional_oracle.f90`](../test/test_optional_oracle.f90) for a
 compiled JVP/VJP check against finite differences.
 
 Active optional forward arguments are supported: the generated tangent dummy
@@ -53,7 +53,7 @@ returns the outgoing `y_b` as a required cotangent dummy, so callers may omit
 `y` and still receive a zero cotangent. Present and omitted calls must use the
 same fixed path; optional arrays, optional components, and ownership-bearing
 optionals remain outside this slice. The independent
-[`test_active_optional_reverse_oracle.f90`](../../test/test_active_optional_reverse_oracle.f90)
+[`test_active_optional_reverse_oracle.f90`](../test/test_active_optional_reverse_oracle.f90)
 checks compiled JVP/VJP values, central differences, and the adjoint identity.
 A bounded procedure-pointer callback is supported when a direct same-scope call
 has one preceding unconditional direct assignment to a same-file internal or
@@ -66,7 +66,7 @@ paths apply. The pointer declaration and passive assignments do not enter
 generated AD code. A third or indirect mutation, branch/loop-dependent flow,
 `NULL()`/`NULLIFY`, generic or unresolved targets, and module-owned mutable
 callback state remain named refusals. See
-[`test_callback_call_oracle.f90`](../../test/test_callback_call_oracle.f90) for
+[`test_callback_call_oracle.f90`](../test/test_callback_call_oracle.f90) for
 the compiled JVP/VJP, finite-difference, adjoint, and refusal oracle.
 
 ## Passed-procedure callbacks: bounded fixed-interface P8.6 slice
@@ -91,7 +91,7 @@ loop flow, `NULL()` targets, aliases, global mutable state, and target
 ownership or pointer-association changes. The refusal names the first violated
 boundary. The independent compiled hand, finite-difference, adjoint, and
 refusal oracle is
-[`test_passed_procedure_callback_oracle.f90`](../../test/test_passed_procedure_callback_oracle.f90).
+[`test_passed_procedure_callback_oracle.f90`](../test/test_passed_procedure_callback_oracle.f90).
 
 ### Optional callback dummies
 
@@ -106,7 +106,7 @@ interface or unresolved callback name.
 An omitted callback used outside that guard, an `else` fallback, multiple
 guards, forwarding to another procedure, or any reassignment remains a
 refusal. The independent
-[`test_optional_passed_callback_oracle.f90`](../../test/test_optional_passed_callback_oracle.f90)
+[`test_optional_passed_callback_oracle.f90`](../test/test_optional_passed_callback_oracle.f90)
 checks both JVP/VJP paths against central differences and the adjoint identity,
 as well as global-state and ownership refusals.
 
@@ -121,7 +121,7 @@ compiler's elementwise operation rather than a loop synthesized by FortAD.
 elemental pure subroutine scale_jvp(x, x_d, z, z_d)
 ```
 
-[`test_elemental_interface_oracle.f90`](../../test/test_elemental_interface_oracle.f90)
+[`test_elemental_interface_oracle.f90`](../test/test_elemental_interface_oracle.f90)
 compiles the primal and both derivatives, checks a scalar central difference,
 and calls the generated routines on rank-one arrays. Generic resolution by
 type, kind, or rank and user-defined operators remain open. These paths must

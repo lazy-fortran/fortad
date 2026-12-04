@@ -43,7 +43,7 @@ contains
     subroutine eliminate_common_subexpressions(p, prefix)
         !! Bind repeated call-bearing subexpressions to temporaries.
         type(fad_proc_t), intent(inout) :: p
-        !! Prefix for the temporaries this pass introduces.
+        !> Prefix for the temporaries this pass introduces.
         character(len=*), intent(in) :: prefix
         integer, allocatable :: uses(:), bound(:)
         type(fad_stmt_t), allocatable :: out(:)

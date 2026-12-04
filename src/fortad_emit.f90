@@ -28,15 +28,15 @@ module fortad_emit
     public :: emit_proc, emit_proc_into, emit_module_into, emit_expr, &
         emit_decl_line, write_expr, emit_module
 
-    !! fortad claims no copyright in what it emits, and the banner says so
-    !! where a reader of the generated file will actually see it.
+    !> fortad claims no copyright in what it emits, and the banner says so
+    !> where a reader of the generated file will actually see it.
     character(len=*), parameter :: OUTPUT_LICENCE_NOTE = &
         "This is a derivative of your program, under your own licence."
     character(len=*), parameter :: ACC_MARKER = "!"//achar(36)//"acc"
 
 
-    !! Unary minus binds tighter than the binary arithmetic operators but
-    !! looser than exponentiation.
+    !> Unary minus binds tighter than the binary arithmetic operators but
+    !> looser than exponentiation.
     integer, parameter :: PREC_UNARY = 5
 
 contains
@@ -145,9 +145,9 @@ contains
     function emit_proc(p, nested) result(text)
         !! Emit a complete procedure as Fortran source text.
         type(fad_proc_t), intent(in) :: p
-        !! Columns the caller will add in front of every line. Wrapping has to
-        !! know: a module wrapper indents the whole procedure by four, and a
-        !! line wrapped to exactly the limit then sits four columns past it.
+        !> Columns the caller will add in front of every line. Wrapping has to
+        !> know: a module wrapper indents the whole procedure by four, and a
+        !> line wrapped to exactly the limit then sits four columns past it.
         integer, intent(in), optional :: nested
         character(len=:), allocatable :: text
         type(buffer_t) :: b

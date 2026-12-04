@@ -13,9 +13,9 @@ module fortad_ir
     implicit none
     private
 
-    !! Hash buckets for expression sharing. A power of two so the modulo is
-    !! cheap, and large enough that a kernel's expression count stays well
-    !! under it.
+    !> Hash buckets for expression sharing. A power of two so the modulo is
+    !> cheap, and large enough that a kernel's expression count stays well
+    !> under it.
     integer, parameter :: BUCKETS = 4096
 
     ! Expression kinds.
@@ -33,23 +33,23 @@ module fortad_ir
     integer, parameter, public :: FAD_IF = 4 !! if (cond) then
     integer, parameter, public :: FAD_ELSE = 5
     integer, parameter, public :: FAD_END_IF = 6
-    !! `call name(args...)`. The arguments live in `call_args`; the name is in
-    !! `target`. fortad never differentiates the body of such a call - it
-    !! applies a registered rule or refuses.
+    !> `call name(args...)`. The arguments live in `call_args`; the name is in
+    !> `target`. fortad never differentiates the body of such a call - it
+    !> applies a registered rule or refuses.
     integer, parameter, public :: FAD_CALL_STMT = 7
-    !! A compiler directive marker, verbatim in `target`.  The emitter expands
-    !! the fused-loop marker to the OpenMP-target and OpenACC forms.
+    !> A compiler directive marker, verbatim in `target`.  The emitter expands
+    !> the fused-loop marker to the OpenMP-target and OpenACC forms.
     integer, parameter, public :: FAD_DIRECTIVE = 8
-    !! Runtime-polymorphic dispatch. The selector and guard arms remain
-    !! structural statements so the generated derivative follows the same
-    !! dynamic type as the primal.
+    !> Runtime-polymorphic dispatch. The selector and guard arms remain
+    !> structural statements so the generated derivative follows the same
+    !> dynamic type as the primal.
     integer, parameter, public :: FAD_SELECT_TYPE = 9
     integer, parameter, public :: FAD_TYPE_IS = 10
     integer, parameter, public :: FAD_CLASS_IS = 11
     integer, parameter, public :: FAD_CLASS_DEFAULT = 12
     integer, parameter, public :: FAD_END_SELECT = 13
-    !! Explicit ownership operations. Allocation state belongs to the object,
-    !! not to one SSA value version.
+    !> Explicit ownership operations. Allocation state belongs to the object,
+    !> not to one SSA value version.
     integer, parameter, public :: FAD_ALLOCATE = 14
     integer, parameter, public :: FAD_DEALLOCATE = 15
     integer, parameter, public :: FAD_MOVE_ALLOC = 16
@@ -65,23 +65,23 @@ module fortad_ir
         integer :: kind = 0
         character(len=:), allocatable :: text
         integer, allocatable :: args(:)
-        !! Keyword names for a procedure call, aligned with ``args``.  A
-        !! blank entry is a positional actual.
+        !> Keyword names for a procedure call, aligned with ``args``.  A
+        !> blank entry is a positional actual.
         character(len=:), allocatable :: call_arg_names(:)
-        !! For one passed-procedure call, the formal procedure dummy and the
-        !! fixed concrete target proved at the caller boundary.  These are
-        !! passive lowering metadata and never appear in emitted Fortran.
+        !> For one passed-procedure call, the formal procedure dummy and the
+        !> fixed concrete target proved at the caller boundary.  These are
+        !> passive lowering metadata and never appear in emitted Fortran.
         character(len=:), allocatable :: callback_formal
         character(len=:), allocatable :: callback_target
-        !! Index of the array subscript base for FAD_INDEX, else 0.
+        !> Index of the array subscript base for FAD_INDEX, else 0.
         integer :: rank = 0
-        !! A FAD_INDEX with range bounds denotes an array section, not an
-        !! element.  The distinction matters when reverse mode materialises a
-        !! partial into a temporary.
+        !> A FAD_INDEX with range bounds denotes an array section, not an
+        !> element.  The distinction matters when reverse mode materialises a
+        !> partial into a temporary.
         logical :: is_array_section = .false.
-        !! FortFront's storage facts for a component path.  These facts are
-        !! copied with the expression so derivative leaves can distinguish an
-        !! active component from another component of the same derived object.
+        !> FortFront's storage facts for a component path.  These facts are
+        !> copied with the expression so derivative leaves can distinguish an
+        !> active component from another component of the same derived object.
         logical :: is_component_path = .false.
         logical :: component_is_allocatable = .false.
         logical :: component_is_pointer = .false.
@@ -99,9 +99,9 @@ module fortad_ir
         !! explicit end markers so the list stays flat and reversible.
         integer :: kind = 0
         character(len=:), allocatable :: target
-        !! Resolved facts for a component assignment target.  These stay on
-        !! the statement so reverse-mode dependent inference does not add a
-        !! synthetic expression to the shared primal arena.
+        !> Resolved facts for a component assignment target.  These stay on
+        !> the statement so reverse-mode dependent inference does not add a
+        !> synthetic expression to the shared primal arena.
         logical :: target_is_component_path = .false.
         logical :: target_component_is_allocatable = .false.
         logical :: target_component_is_pointer = .false.
@@ -112,32 +112,32 @@ module fortad_ir
         integer :: target_component_rank = -1
         character(len=:), allocatable :: target_component_type_name
         integer :: value = 0
-        !! FortFront proved this whole assignment targets a concrete
-        !! allocatable owner and may perform automatic reallocation.
+        !> FortFront proved this whole assignment targets a concrete
+        !> allocatable owner and may perform automatic reallocation.
         logical :: is_automatic_reallocation = .false.
-        !! Loop bounds for FAD_DO; condition for FAD_IF; selector expression
-        !! for FAD_SELECT_TYPE.
+        !> Loop bounds for FAD_DO; condition for FAD_IF; selector expression
+        !> for FAD_SELECT_TYPE.
         integer :: lo = 0, hi = 0, step = 0
-        !! Source line in the primal, for provenance comments.
+        !> Source line in the primal, for provenance comments.
         integer :: line = 0
-        !! Actual arguments of a FAD_CALL_STMT.
+        !> Actual arguments of a FAD_CALL_STMT.
         integer, allocatable :: call_args(:)
-        !! Keyword names for ``call_args``; blank entries are positional.
+        !> Keyword names for ``call_args``; blank entries are positional.
         character(len=:), allocatable :: call_arg_names(:)
-        !! Passed-procedure metadata for a same-file callback call.  The
-        !! inliner substitutes CALLBACK_TARGET for CALLBACK_FORMAL in the
-        !! callee body before differentiation.
+        !> Passed-procedure metadata for a same-file callback call.  The
+        !> inliner substitutes CALLBACK_TARGET for CALLBACK_FORMAL in the
+        !> callee body before differentiation.
         character(len=:), allocatable :: callback_formal
         character(len=:), allocatable :: callback_target
-        !! For FAD_ALLOCATE/FAD_DEALLOCATE, the first entry is the owning
-        !! object and the remaining entries are shape expressions.  The
-        !! optional SOURCE= and MOLD= expressions use the fields below.
+        !> For FAD_ALLOCATE/FAD_DEALLOCATE, the first entry is the owning
+        !> object and the remaining entries are shape expressions.  The
+        !> optional SOURCE= and MOLD= expressions use the fields below.
         integer, allocatable :: allocation_args(:)
         integer :: allocation_source = 0
         integer :: allocation_mold = 0
-        !! The allocation object is an allocatable component path rather than
-        !! a simple declaration.  This remains separate from polymorphism:
-        !! concrete component lifetimes have a fixed declared type.
+        !> The allocation object is an allocatable component path rather than
+        !> a simple declaration.  This remains separate from polymorphism:
+        !> concrete component lifetimes have a fixed declared type.
         logical :: allocation_target_component = .false.
         logical :: allocation_target_polymorphic = .false.
         logical :: allocation_target_unlimited_polymorphic = .false.
@@ -149,37 +149,37 @@ module fortad_ir
         !! A declared entity: dummy argument, result, or local.
         character(len=:), allocatable :: name
         character(len=:), allocatable :: type_name !! "real(dp)", "integer"
-        !! Source line for diagnostics at transformation boundaries.
+        !> Source line for diagnostics at transformation boundaries.
         integer :: line = 0
         integer :: intent = FAD_INTENT_NONE
         logical :: is_value = .false.
-        !! Whether this is an optional dummy argument.  Keeping this bit in
-        !! the IR matters for generated interfaces: a copied `present(x)`
-        !! guard is only valid when the generated dummy is optional too.
+        !> Whether this is an optional dummy argument.  Keeping this bit in
+        !> the IR matters for generated interfaces: a copied `present(x)`
+        !> guard is only valid when the generated dummy is optional too.
         logical :: is_optional = .false.
         logical :: is_array = .false.
         logical :: is_contiguous = .false.
         logical :: is_result = .false.
-        !! Whether the entity owns deferred-shape storage.  This is distinct
-        !! from ``is_array``: an allocatable tangent must carry the same
-        !! descriptor and cannot be emitted as an ordinary assumed-shape
-        !! array.
+        !> Whether the entity owns deferred-shape storage.  This is distinct
+        !> from ``is_array``: an allocatable tangent must carry the same
+        !> descriptor and cannot be emitted as an ordinary assumed-shape
+        !> array.
         logical :: is_allocatable = .false.
-        !! Compile-time parameter declarations retain their initializer so
-        !! generated tangent/reverse procedures can reuse passive index
-        !! vectors and scalar constants.
+        !> Compile-time parameter declarations retain their initializer so
+        !> generated tangent/reverse procedures can reuse passive index
+        !> vectors and scalar constants.
         logical :: is_parameter = .false.
         character(len=:), allocatable :: initializer
-        !! Semantic type facts copied from fortfront.  These are deliberately
-        !! not inferred from type_name by the differentiation passes: a
-        !! polymorphic allocatable needs a dynamic-type ownership model, not a
-        !! spelling heuristic.
+        !> Semantic type facts copied from fortfront.  These are deliberately
+        !> not inferred from type_name by the differentiation passes: a
+        !> polymorphic allocatable needs a dynamic-type ownership model, not a
+        !> spelling heuristic.
         logical :: is_polymorphic = .false.
         logical :: is_unlimited_polymorphic = .false.
         logical :: is_select_alias = .false.
         logical :: is_associate_alias = .false.
         character(len=:), allocatable :: alias_target
-        !! Verbatim dimension text, e.g. "n" or ":,:" - emitted unchanged.
+        !> Verbatim dimension text, e.g. "n" or ":,:" - emitted unchanged.
         character(len=:), allocatable :: dims
     end type fad_decl_t
 
@@ -188,25 +188,25 @@ module fortad_ir
         character(len=:), allocatable :: name
         character(len=:), allocatable :: result_name
         logical :: is_function = .false.
-        !! Kind suffix for real literals fortad emits, taken from the primal's
-        !! own declarations: "d0" for real(8), "e0" for real(4), "_wp" when the
-        !! primal names a kind parameter. Emitting `1.0_dp` into a procedure
-        !! that never defined `dp` is a compile error, so this is not cosmetic.
+        !> Kind suffix for real literals fortad emits, taken from the primal's
+        !> own declarations: "d0" for real(8), "e0" for real(4), "_wp" when the
+        !> primal names a kind parameter. Emitting `1.0_dp` into a procedure
+        !> that never defined `dp` is a compile error, so this is not cosmetic.
         character(len=:), allocatable :: real_suffix
-        !! Whether the generated procedure may be declared `pure`. Code fortad
-        !! writes itself always could be; a call to a procedure fortad cannot
-        !! see might not be, and claiming purity it cannot verify would be a
-        !! promise to the compiler that the compiler will act on.
+        !> Whether the generated procedure may be declared `pure`. Code fortad
+        !> writes itself always could be; a call to a procedure fortad cannot
+        !> see might not be, and claiming purity it cannot verify would be a
+        !> promise to the compiler that the compiler will act on.
         logical :: is_pure = .true.
-        !! Whether the primal was declared ELEMENTAL. Keeping this bit in the
-        !! procedure IR preserves elemental array semantics in its derivative.
+        !> Whether the primal was declared ELEMENTAL. Keeping this bit in the
+        !> procedure IR preserves elemental array semantics in its derivative.
         logical :: is_elemental = .false.
-        !! `use` statements copied verbatim from the primal.
-        !!
-        !! The derivative names the same kinds and calls the same helpers as the
-        !! primal, so it needs the same imports. Reproducing the text rather
-        !! than resolving it keeps fortad out of the business of module lookup,
-        !! which is the consumer's compiler's job.
+        !> `use` statements copied verbatim from the primal.
+        !>
+        !> The derivative names the same kinds and calls the same helpers as the
+        !> primal, so it needs the same imports. Reproducing the text rather
+        !> than resolving it keeps fortad out of the business of module lookup,
+        !> which is the consumer's compiler's job.
         character(len=:), allocatable :: uses(:)
         integer :: n_uses = 0
         type(fad_decl_t), allocatable :: decls(:)
@@ -216,11 +216,11 @@ module fortad_ir
         integer :: n_exprs = 0
         integer :: n_stmts = 0
         integer :: n_decls = 0
-        !! Hash buckets over the expression arena, so an identical subtree is
-        !! built once and shared. Children are already shared, so structural
-        !! equality reduces to shallow equality on (kind, text, args) - which
-        !! is what makes common-subexpression detection a lookup rather than a
-        !! tree comparison.
+        !> Hash buckets over the expression arena, so an identical subtree is
+        !> built once and shared. Children are already shared, so structural
+        !> equality reduces to shallow equality on (kind, text, args) - which
+        !> is what makes common-subexpression detection a lookup rather than a
+        !> tree comparison.
         integer, allocatable :: bucket_head(:)
         integer, allocatable :: bucket_next(:)
     contains
@@ -708,10 +708,10 @@ contains
         e%text = name
         e%args = args
         if (present(arg_names)) then
-            !! nvfortran 26.5 mis-sizes a deferred-length character array
-            !! when intrinsic assignment receives an assumed-length array.
-            !! Allocate the descriptor from the actual length and copy scalar
-            !! elements so the assignment cannot overrun adjacent storage.
+            !> nvfortran 26.5 mis-sizes a deferred-length character array
+            !> when intrinsic assignment receives an assumed-length array.
+            !> Allocate the descriptor from the actual length and copy scalar
+            !> elements so the assignment cannot overrun adjacent storage.
             allocate (character(len=len(arg_names)) :: &
                 e%call_arg_names(size(arg_names)))
             do i = 1, size(arg_names)
@@ -839,12 +839,12 @@ contains
             end if
         end if
         if (allocated(source%call_arg_names)) then
-            !! Do not assign an assumed-length character array directly here.
-            !! nvfortran 26.5 mis-sizes that intrinsic assignment while the
-            !! statement arena is growing, corrupting the heap and later
-            !! aborting a valid polymorphic transformation.  Allocate from
-            !! the source descriptor and copy elements individually, as in
-            !! copy_expr above.
+            !> Do not assign an assumed-length character array directly here.
+            !> nvfortran 26.5 mis-sizes that intrinsic assignment while the
+            !> statement arena is growing, corrupting the heap and later
+            !> aborting a valid polymorphic transformation.  Allocate from
+            !> the source descriptor and copy elements individually, as in
+            !> copy_expr above.
             allocate (character(len=len(source%call_arg_names)) :: &
                 destination%call_arg_names(size(source%call_arg_names)))
             do i = 1, size(source%call_arg_names)

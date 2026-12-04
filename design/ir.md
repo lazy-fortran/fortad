@@ -17,7 +17,7 @@ The frontend supplies the pieces that belong to parsing and semantic analysis:
 - structural queries for procedures, declarations, and derived types
 - Fortran emission
 
-The P0.4 measurement in [coverage.md](coverage.md) accepted all 161 files in
+A measurement on 2026-08-05 accepted all 161 files in
 the measured fortnum source corpus. The frontend is therefore adequate for the
 current input boundary.
 

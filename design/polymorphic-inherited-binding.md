@@ -17,4 +17,4 @@ multiple concrete arms, `CLASS DEFAULT`-dependent dispatch, `ASSOCIATE` aliases,
 pointers or `TARGET` storage, allocatable ownership changes, unresolved runtime
 dispatch, and dynamic type perturbations. The independent analytical,
 finite-difference, and JVP/VJP adjoint oracle is
-[`test_polymorphic_inherited_binding_oracle.f90`](../../test/test_polymorphic_inherited_binding_oracle.f90).
+[`test_polymorphic_inherited_binding_oracle.f90`](../test/test_polymorphic_inherited_binding_oracle.f90).

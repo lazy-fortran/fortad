@@ -1,14 +1,10 @@
 module fortad_registry
     !! User-supplied derivative rules.
     !!
-    !! fortad knows the derivatives of the Fortran intrinsics. It cannot know
-    !! the derivative of *your* `bessel_j0_fast` or `equation_of_state`, and
-    !! guessing would be worse than refusing. A rule registered here fills that
-    !! gap, and doing so is usually the difference between a derivative that is
-    !! merely correct and one that is fast: differentiating a linear solve
-    !! through its iterations is asymptotically worse than applying the implicit
-    !! function theorem once, and no amount of cleverness at the loop level
-    !! recovers that.
+    !! fortad knows the derivatives of the Fortran intrinsics. A call to any
+    !! other procedure whose body is not in the source needs a rule. A rule can
+    !! also replace differentiation through an algorithm, such as the
+    !! iterations of a linear solve, by the derivative of the operation.
     !!
     !! A rule states the partial derivative with respect to each argument, as
     !! Fortran text over the placeholders `$1`, `$2`, ... Reverse mode reads the
@@ -17,10 +13,8 @@ module fortad_registry
     !!     call fad_add_rule("eos_pressure", ["deos_drho($1, $2)", &
     !!                                        "deos_dtemp($1, $2)"])
     !!
-    !! The registry is deliberately dumb: it substitutes text and trusts you.
-    !! It is the one place in fortad where a wrong answer is the user's to own,
-    !! so the API says as much and the tests check the substitution, not the
-    !! mathematics.
+    !! The registry substitutes text and does not check the mathematics, so
+    !! each rule needs its own derivative test.
     implicit none
     private
 
@@ -72,7 +66,7 @@ contains
         !! replaces the earlier one, so a project can override a default.
         character(len=*), intent(in) :: name
         character(len=*), intent(in) :: partials(:)
-        !! 0 on success; nonzero when the rule cannot be stored.
+        !> 0 on success; nonzero when the rule cannot be stored.
         integer, intent(out), optional :: stat
         integer :: i, slot
 

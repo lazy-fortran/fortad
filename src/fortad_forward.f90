@@ -30,24 +30,24 @@ module fortad_forward
         !! What to differentiate, and with respect to what.
         character(len=:), allocatable :: independents(:)
         character(len=:), allocatable :: dependents(:)
-        !! Suffix for tangent names. `x` becomes `x_d` by default.
+        !> Suffix for tangent names. `x` becomes `x_d` by default.
         character(len=:), allocatable :: suffix
-        !! Name of the generated procedure. Defaults to `<primal>_jvp`.
+        !> Name of the generated procedure. Defaults to `<primal>_jvp`.
         character(len=:), allocatable :: name
-        !! Vector mode: carry `n_dir` tangent directions through one primal
-        !! sweep instead of one. Every tangent gains a leading direction
-        !! dimension, which is the contiguous axis in Fortran, so the emitted
-        !! array expressions vectorise across directions. One primal traversal
-        !! then serves k directions at cost `primal + k*active`, rather than
-        !! `k*(primal + active)`.
+        !> Vector mode: carry `n_dir` tangent directions through one primal
+        !> sweep instead of one. Every tangent gains a leading direction
+        !> dimension, which is the contiguous axis in Fortran, so the emitted
+        !> array expressions vectorise across directions. One primal traversal
+        !> then serves k directions at cost `primal + k*active`, rather than
+        !> `k*(primal + active)`.
         logical :: vector = .false.
-        !! Name of the direction-count dummy argument in vector mode.
+        !> Name of the direction-count dummy argument in vector mode.
         character(len=:), allocatable :: ndir_name
-        !! Whether the generated routine also returns the primal value.
-        !!
-        !! A consumer that already has the value, or that wants a routine
-        !! matching a tangent-only contract, does not want it back - and asking
-        !! for it keeps the whole primal computation live.
+        !> Whether the generated routine also returns the primal value.
+        !>
+        !> A consumer that already has the value, or that wants a routine
+        !> matching a tangent-only contract, does not want it back - and asking
+        !> for it keeps the whole primal computation live.
         logical :: with_primal = .true.
     end type forward_spec_t
 
