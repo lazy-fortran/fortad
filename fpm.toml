@@ -6,7 +6,7 @@ license = "MIT"
 
 [dependencies]
 fortfront = { git = "https://github.com/lazy-fortran/fortfront.git", rev = "2f198f338d2627c831fa6b00f63dc3eaef570b45" }
-fortgen = { git = "https://github.com/lazy-fortran/fortgen.git", rev = "6212f007d5b1f7e900244acc07ba793654ed08c0" }
+fortgen = { git = "https://github.com/lazy-fortran/fortgen.git", rev = "52ecd4ad9e1c1ebf82c3d4077c46e65428267118" }
 
 [build]
 auto-examples = false
