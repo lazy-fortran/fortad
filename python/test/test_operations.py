@@ -149,3 +149,79 @@ def test_status_error_reaches_python(library):
     with pytest.raises(AttributeError):
         library.op("missing")
     assert issubclass(OperationError, RuntimeError)
+
+
+def poisson_reference(k, f):
+    """Dense solve of -(k u')' = f and the gradient of w.u by the adjoint."""
+    n = len(f)
+    A = np.diag(k[:-1] + k[1:]) - np.diag(k[1:-1], 1) - np.diag(k[1:-1], -1)
+    u = np.linalg.solve(A, f)
+    return A, u
+
+
+def poisson_gradient(k, f, w):
+    A, u = poisson_reference(k, f)
+    lam = np.linalg.solve(A.T, w)
+    n = len(f)
+    gk = np.zeros(n + 1)
+    for j in range(n + 1):
+        # k(j) enters diag(j - 1), diag(j) and the off-diagonals (j - 1, j).
+        E = np.zeros((n, n))
+        if j >= 1:
+            E[j - 1, j - 1] += 1
+        if j <= n - 1:
+            E[j, j] += 1
+        if 1 <= j <= n - 1:
+            E[j - 1, j] -= 1
+            E[j, j - 1] -= 1
+        gk[j] = -lam @ E @ u
+    return u, gk, lam
+
+
+def poisson_data(n=40):
+    k = 1.0 + 0.5*np.sin(np.linspace(0, 3, n + 1))
+    f = np.cos(np.linspace(0, 2, n))
+    w = np.linspace(-1, 1, n)
+    return k, f, w
+
+
+def test_solve_operation_numpy(library):
+    poisson = library.op("poisson")
+    k, f, w = poisson_data()
+    u_ref, gk, gf = poisson_gradient(k, f, w)
+    np.testing.assert_allclose(poisson(k, f), u_ref, rtol=1e-11)
+    bk, bf = poisson.vjp((k, f), (w,))
+    np.testing.assert_allclose(bk, gk, rtol=1e-10, atol=1e-12)
+    np.testing.assert_allclose(bf, gf, rtol=1e-10, atol=1e-12)
+    errors = check_operation(poisson, [k, f])
+    assert errors["adjoint"] < 1e-12 and errors["finite_difference"] < 1e-6
+
+
+def test_solve_operation_frameworks(library):
+    k0, f0, w0 = poisson_data()
+    _, gk, gf = poisson_gradient(k0, f0, w0)
+    op = library.op("poisson")
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+    import fortad.jax
+    f_jax = fortad.jax.function(op)
+    jk, jf = jax.jit(jax.grad(lambda k, f: jax.numpy.dot(w0, f_jax(k, f)),
+                              argnums=(0, 1)))(k0, f0)
+    np.testing.assert_allclose(jk, gk, rtol=1e-10, atol=1e-12)
+    np.testing.assert_allclose(jf, gf, rtol=1e-10, atol=1e-12)
+    torch = pytest.importorskip("torch")
+    import fortad.torch
+    k = torch.tensor(k0, requires_grad=True)
+    f = torch.tensor(f0, requires_grad=True)
+    (torch.tensor(w0)*fortad.torch.function(op)(k, f)).sum().backward()
+    np.testing.assert_allclose(k.grad.numpy(), gk, rtol=1e-10, atol=1e-12)
+    np.testing.assert_allclose(f.grad.numpy(), gf, rtol=1e-10, atol=1e-12)
+    wp = pytest.importorskip("warp")
+    import fortad.warp
+    kw = wp.array(k0, dtype=wp.float64, device="cpu", requires_grad=True)
+    fw = wp.array(f0, dtype=wp.float64, device="cpu", requires_grad=True)
+    with wp.Tape() as tape:
+        u = fortad.warp.function(op)(kw, fw)
+    tape.backward(grads={u: wp.array(w0, dtype=wp.float64, device="cpu")})
+    np.testing.assert_allclose(kw.grad.numpy(), gk, rtol=1e-10, atol=1e-12)
+    np.testing.assert_allclose(fw.grad.numpy(), gf, rtol=1e-10, atol=1e-12)

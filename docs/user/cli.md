@@ -22,7 +22,7 @@ fortad jvp|vjp|hvp FILE [NAMES] [OPTIONS]
 fortad jvp|vjp|hvp NAMES [OPTIONS] FILE
 fortad all FILE [NAMES]
 fortad check [--proc NAME] [--output PATH] FILE
-fortad op FILE [--proc NAME] [--op-version V] [--output PATH]
+fortad op FILE [--proc NAME] [--op-version V] [--output PATH] [--rule SPEC]... [--call-rule SPEC]...
 fortad --indep NAMES [OPTIONS] FILE
 fortad [PRODUCT] --head 'NAME(arg1 arg2)' [OPTIONS] FILE
 ```

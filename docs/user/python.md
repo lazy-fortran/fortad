@@ -35,6 +35,20 @@ The subroutine's arguments may be integer scalars with `intent(in)`, and
 `real(8)` scalars and explicit-shape arrays with `intent(in)` or
 `intent(out)`. Other arguments are refused by name.
 
+A call to a solver or library routine that fortad should not differentiate
+gets a rule, as in the other products. Its tangent and adjoint come from the
+equations, for example one more solve forward and one transposed solve in
+reverse, not from the solver's iterations:
+
+```console
+$ fortad op poisson.f90 --output poisson_op.f90 --call-rule \
+    'tridiag_solve:6:call tridiag_solve_tangent($1, $2, $3, $4, $6, $2d, $3d, $4d, $5d, $6d)|call tridiag_solve_adjoint($1, $2, $3, $4, $6, $6b, $2b, $3b, $4b, $5b)'
+$ gfortran -shared -fPIC -O2 tridiag.f90 poisson_op.f90 -o libpoisson.so
+```
+
+The routine must live in another file, see
+[issue 44](https://github.com/lazy-fortran/fortad/issues/44).
+
 ## Use it
 
 ```python
