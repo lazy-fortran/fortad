@@ -152,6 +152,7 @@ contains
         character(len=:), allocatable :: text
         type(buffer_t) :: b
         type(fad_stmt_t) :: pending_directive
+        type(fad_decl_t) :: decl
         logical :: has_pending_directive, directive_for_loop, buffered
         integer :: i, indent, limit, loop_number, end_stmt
         character(len=128), allocatable :: accumulator_names(:)
@@ -168,7 +169,14 @@ contains
         call b%line("    implicit none")
         do i = 1, p%n_decls
             if (p%decls(i)%is_select_alias) cycle
-            call b%line(indent_of(1)//emit_decl_line(p%decls(i)))
+            decl = p%decls(i)
+            ! A reverse sweep zeroes each consumed seed element, so a seed
+            ! declared intent(in) would not compile.
+            if (decl%intent == FAD_INTENT_IN) then
+                if (loop_writes_param(p, 0, p%n_stmts + 1, decl%name)) &
+                    decl%intent = FAD_INTENT_INOUT
+            end if
+            call b%line(indent_of(1)//emit_decl_line(decl))
         end do
         call write_buffer_decls(b, p)
         call b%line("")
@@ -989,6 +997,9 @@ contains
                 name = trim(p%params(i))
                 ! A reduction variable is mapped by its reduction clause.
                 if (listed(reductions, name)) cycle
+                ! Every iteration would write the same storage, for example the
+                ! adjoint of a loop-invariant input, so the loop stays serial.
+                if (loop_writes_whole_param(p, do_stmt, end_stmt, name)) return
                 if (loop_writes_param(p, do_stmt, end_stmt, name)) then
                     call append_name(tofrom_names, name)
                 else if (loop_reads_param(p, do_stmt, end_stmt, name)) then
@@ -1320,6 +1331,23 @@ contains
             end if
         end do
     end function loop_writes_param
+
+    logical function loop_writes_whole_param(p, first, last, name) result(found)
+        !! An assignment to the argument itself rather than to one element.
+        type(fad_proc_t), intent(in) :: p
+        integer, intent(in) :: first, last
+        character(len=*), intent(in) :: name
+        integer :: i
+
+        found = .false.
+        do i = first + 1, last - 1
+            if (p%stmts(i)%kind /= FAD_ASSIGN) cycle
+            if (trim(p%stmts(i)%target) == trim(name)) then
+                found = .true.
+                return
+            end if
+        end do
+    end function loop_writes_whole_param
 
     recursive logical function expression_mentions(p, idx, name) result(found)
         type(fad_proc_t), intent(in) :: p
