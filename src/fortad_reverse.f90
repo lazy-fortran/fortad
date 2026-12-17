@@ -4741,6 +4741,12 @@ contains
                 FAD_INTENT_NONE, .false., .false., .false., .false., "")
             call emit_set(rec%calls(c)%counter, adjoint%add_expr(expr_const("0")))
             do j = 1, n
+                if (primal%exprs(primal%stmts(k)%call_args(j))%kind == FAD_INDEX) then
+                    call refuse_call(k, "passes an array element or section as "// &
+                        "argument "//itoa(j)//"; inside a loop only an in or out "// &
+                        "element can pass, through a scalar copy")
+                    return
+                end if
                 if (primal%exprs(primal%stmts(k)%call_args(j))%kind /= FAD_VAR) then
                     call refuse_call(k, "passes an expression as argument "// &
                         itoa(j)//"; inside a loop every actual must be a variable")

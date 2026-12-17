@@ -86,8 +86,12 @@ Inside a loop, the reverse sweep does not run the call again. Per iteration
 it stores what the call overwrites, on entry to the iteration and after the
 call, and each actual whose value the adjoint statements read and the loop
 also writes. Each store costs the trip count times the size of the variable.
-Such a loop runs its reverse iterations backwards and serially. `fad_register_blas_lapack_rules` adds an
-opt-in rule for LAPACK `dgesv` that reuses the LU factorization. The caller
+Such a loop runs its reverse iterations backwards and serially. An array
+element can be an `in` or `out` actual of a rule call: fortad passes it
+through a scalar copy. An `inout` element is refused inside a loop.
+
+`fad_register_blas_lapack_rules` adds an opt-in rule for LAPACK `dgesv` that
+reuses the LU factorization. The caller
 then links BLAS and LAPACK.
 
 Rules also cover converged nonlinear roots, fixed points (two-phase method of

@@ -1268,6 +1268,10 @@ contains
         if (last <= first) return
         do j = first + 1, last - 1
             if (p%stmts(j)%kind /= FAD_ASSIGN) return
+            ! A rule's statement is text whose reads no pass here can see, so
+            ! renaming or moving a store around it would change what it reads.
+            if (.not. allocated(p%stmts(j)%target)) cycle
+            if (p%stmts(j)%target == "!fad_raw") return
         end do
         yes = .true.
     end function plain_body

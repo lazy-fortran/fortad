@@ -12,8 +12,10 @@ module fortad
     !!
     !! Nothing else is required: no annotations in the primal, no plugin, no
     !! build-system change. The returned text is standard Fortran.
-    use fortad_ir, only: fad_proc_t, FAD_CALL_STMT, FAD_INTENT_IN, &
-        FAD_INTENT_OUT, FAD_INTENT_INOUT
+    use fortad_ir, only: fad_proc_t, fad_stmt_t, fad_decl_t, FAD_CALL_STMT, &
+        FAD_INTENT_IN, FAD_INTENT_OUT, FAD_INTENT_INOUT, FAD_INTENT_NONE, &
+        FAD_INDEX, FAD_ASSIGN, &
+        expr_var, copy_decl, fad_copy_stmt, fad_base_name
     use fortad_directive, only: drop_directives
     use fortad_lower, only: lower_source, lower_status_t
     use fortad_forward, only: differentiate_forward, forward_spec_t, &
@@ -22,7 +24,7 @@ module fortad
         reverse_status_t
     use fortad_taylor_gen, only: differentiate_taylor, taylor_spec_t, &
         taylor_status_t
-    use fortad_emit, only: emit_proc_into, emit_module_into
+    use fortad_emit, only: emit_proc_into, emit_module_into, emit_expr
     use fortad_dce, only: eliminate_dead_stores, fold_zero_accumulations, &
         eliminate_dead_arrays, eliminate_dead_loops
     use fortad_opt, only: optimise
@@ -191,6 +193,7 @@ contains
         end if
         call check_rule_interfaces(source, primal, res)
         if (allocated(res%message)) return
+        call scalarise_call_elements(primal)
 
         width = 1
         do i = 1, size(independents)
@@ -282,6 +285,7 @@ contains
         end if
         call check_rule_interfaces(source, primal, res)
         if (allocated(res%message)) return
+        call scalarise_call_elements(primal)
         call drop_directives(primal)
 
         width = 1
@@ -428,6 +432,7 @@ contains
         end if
         call check_rule_interfaces(source, primal, res)
         if (allocated(res%message)) return
+        call scalarise_call_elements(primal)
         call drop_directives(primal)
 
         width = 1
@@ -458,6 +463,122 @@ contains
             res%code = generated
         end if
     end function fad_taylor
+
+    subroutine scalarise_call_elements(p)
+        !! Pass an array element to a rule call through a scalar temporary.
+        !!
+        !! `call f(x(i), y)` becomes `t = x(i)`, `call f(t, y)` and, for an
+        !! `out` argument, `x(i) = t` after it. The rule then sees
+        !! a plain variable, and the copies differentiate as assignments.
+        !! Only rules with intents say which copies are needed.
+        type(fad_proc_t), intent(inout) :: p
+        type(fad_stmt_t), allocatable :: old(:)
+        type(fad_stmt_t) :: s, c
+        type(fad_decl_t) :: d
+        character(len=:), allocatable :: tmp, element, intent
+        integer :: i, k, n_old, di, ignored, g, arg
+        logical :: any_element
+
+        any_element = .false.
+        do i = 1, p%n_stmts
+            if (p%stmts(i)%kind /= FAD_CALL_STMT) cycle
+            if (.not. call_rule_has_intents(p%stmts(i)%target)) cycle
+            if (.not. allocated(p%stmts(i)%call_args)) cycle
+            do k = 1, size(p%stmts(i)%call_args)
+                if (is_element_arg(p%stmts(i)%call_args(k))) any_element = .true.
+            end do
+        end do
+        if (.not. any_element) return
+
+        n_old = p%n_stmts
+        allocate (old(n_old))
+        do i = 1, n_old
+            call fad_copy_stmt(old(i), p%stmts(i))
+        end do
+        p%n_stmts = 0
+        g = 0
+        do i = 1, n_old
+            if (old(i)%kind /= FAD_CALL_STMT) then
+                ignored = p%add_stmt(old(i))
+                cycle
+            end if
+            if (.not. call_rule_has_intents(old(i)%target)) then
+                ignored = p%add_stmt(old(i))
+                cycle
+            end if
+            call fad_copy_stmt(c, old(i))
+            do k = 1, size(c%call_args)
+                arg = c%call_args(k)
+                if (.not. is_element_arg(arg)) cycle
+                ! An `inout` element would be written twice in one iteration,
+                ! by its copy in and by the call, which a loop cannot reverse.
+                if (call_rule_intent(c%target, k) == "inout") cycle
+                element = emit_expr(p, arg)
+                di = p%decl_index(fad_base_name(element))
+                if (di == 0) cycle
+                do
+                    g = g + 1
+                    tmp = "fad_arg"//itoa(g)
+                    if (p%decl_index(tmp) == 0) exit
+                end do
+                call copy_decl(d, p%decls(di))
+                d%name = tmp
+                d%intent = FAD_INTENT_NONE
+                d%is_array = .false.
+                d%is_allocatable = .false.
+                d%is_optional = .false.
+                d%is_result = .false.
+                d%is_value = .false.
+                d%is_contiguous = .false.
+                if (allocated(d%dims)) deallocate (d%dims)
+                ignored = p%add_decl(d)
+                intent = call_rule_intent(c%target, k)
+                if (intent /= "out") then
+                    s%kind = FAD_ASSIGN
+                    s%line = c%line
+                    s%target = tmp
+                    s%value = arg
+                    ignored = p%add_stmt(s)
+                end if
+                c%call_args(k) = p%add_expr(expr_var(tmp))
+            end do
+            ignored = p%add_stmt(c)
+            ! The copy back of each `out` element follows the call.
+            do k = 1, size(c%call_args)
+                if (call_rule_intent(c%target, k) /= "out") cycle
+                arg = old(i)%call_args(k)
+                if (.not. is_element_arg(arg)) cycle
+                s%kind = FAD_ASSIGN
+                s%line = c%line
+                s%target = emit_expr(p, arg)
+                s%value = c%call_args(k)
+                ignored = p%add_stmt(s)
+            end do
+        end do
+
+    contains
+
+        logical function is_element_arg(idx) result(yes)
+            integer, intent(in) :: idx
+
+            yes = .false.
+            if (idx <= 0 .or. idx > p%n_exprs) return
+            if (p%exprs(idx)%kind /= FAD_INDEX) return
+            if (p%exprs(idx)%is_array_section) return
+            if (p%exprs(idx)%is_component_path) return
+            yes = .true.
+        end function is_element_arg
+
+        function itoa(n) result(text)
+            integer, intent(in) :: n
+            character(len=:), allocatable :: text
+            character(len=16) :: buf
+
+            write (buf, '(i0)') n
+            text = trim(buf)
+        end function itoa
+
+    end subroutine scalarise_call_elements
 
     subroutine check_rule_interfaces(source, primal, res)
         !! Refuse a call rule whose intents disagree with an interface of the
