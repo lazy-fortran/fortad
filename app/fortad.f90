@@ -142,8 +142,9 @@ program fortad_cli
 contains
 
     subroutine run_op_if_requested()
-        !! `fortad op FILE [--proc NAME] [--op-version V] [--output PATH]`:
-        !! the operation with C entry points for Python frameworks.
+        !! `fortad op FILE [--proc NAME] [--op-version V] [--output PATH]
+        !! [--rule SPEC]... [--call-rule SPEC]...`: the operation with C entry
+        !! points for Python frameworks. Rules are those of the other products.
         use, intrinsic :: iso_fortran_env, only: error_unit, output_unit
         character(len=4096) :: arg, value
         character(len=:), allocatable :: path, from, version, output, text
@@ -162,6 +163,24 @@ contains
         do while (i <= n)
             call get_command_argument(i, arg, length)
             select case (arg(1:length))
+            case ("--rule", "--call-rule")
+                if (i == n) call op_usage()
+                call get_command_argument(i + 1, length=value_length)
+                block
+                    character(len=:), allocatable :: spec
+                    allocate (character(len=value_length) :: spec)
+                    call get_command_argument(i + 1, spec)
+                    if (arg(1:length) == "--rule") then
+                        call register_rule(spec, ios)
+                    else
+                        call register_call_rule(spec, ios)
+                    end if
+                end block
+                if (ios /= 0) then
+                    write (error_unit, '(a)') "fortad op: malformed "//arg(1:length)
+                    error stop 2
+                end if
+                i = i + 2
             case ("--proc", "--op-version", "--output")
                 if (i == n) call op_usage()
                 call get_command_argument(i + 1, value, value_length)
@@ -212,7 +231,7 @@ contains
     subroutine op_usage()
         use, intrinsic :: iso_fortran_env, only: error_unit
         write (error_unit, '(a)') "usage: fortad op FILE [--proc NAME] "// &
-            "[--op-version V] [--output PATH]"
+            "[--op-version V] [--output PATH] [--rule SPEC]... [--call-rule SPEC]..."
         error stop 2
     end subroutine op_usage
 

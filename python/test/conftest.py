@@ -7,6 +7,10 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 HERE = os.path.dirname(os.path.abspath(__file__))
+TRIDIAG_RULE = ("tridiag_solve:6:"
+                "call tridiag_solve_tangent($1, $2, $3, $4, $6, $2d, $3d, $4d, $5d, $6d)|"
+                "call tridiag_solve_adjoint($1, $2, $3, $4, $6, $6b, $2b, $3b, $4b, $5b)")
+OPS = {"resid": [], "field": [], "poisson": ["--call-rule", TRIDIAG_RULE]}
 
 
 @pytest.fixture(scope="session")
@@ -17,15 +21,16 @@ def library(tmp_path_factory):
     if not cli or not compiler:
         pytest.skip("set FORTAD_CLI and have gfortran to build operations")
     work = tmp_path_factory.mktemp("ops")
-    sources = []
-    for name in ("resid", "field"):
+    # The solver of poisson is a library; its rule gives the derivatives.
+    sources = [os.path.join(HERE, "tridiag.f90")]
+    for name, extra in OPS.items():
         out = work/f"{name}_op.f90"
         subprocess.run([cli, "op", os.path.join(HERE, f"{name}.f90"),
-                        "--op-version", "1", "--output", str(out)], check=True)
+                        "--op-version", "1", "--output", str(out), *extra], check=True)
         sources.append(str(out))
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
     path = work/("libops" + suffix)
-    subprocess.run([compiler, "-shared", "-fPIC", "-O2", "-J", str(work), *sources,
-                    "-o", str(path)], check=True)
+    subprocess.run([compiler, "-shared", "-fPIC", "-O2", "-fopenmp", "-J", str(work),
+                    *sources, "-o", str(path)], check=True)
     import fortad
     return fortad.load(path)
