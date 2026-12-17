@@ -68,8 +68,10 @@ def function(op, on_error="raise"):
                     if adjoint is not None and x.requires_grad:
                         grad = x.grad.numpy()
                         grad += adjoint.reshape(grad.shape)
-            # The tape records only arrays that carry a gradient.
-            tape.record_func(backward, [x for x in [*inputs, *outputs] if x.requires_grad])
+            # The tape records only arrays that carry a gradient; Warp's tape
+            # refuses an empty one.
+            tape.record_func(backward, [x for x in [*inputs, *outputs]
+                                        if x.requires_grad and x.size > 0])
         return outputs[0] if len(outputs) == 1 else tuple(outputs)
 
     call.__name__ = op.name
