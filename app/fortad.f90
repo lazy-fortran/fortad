@@ -16,6 +16,7 @@ program fortad_cli
     use fortad_ir, only: fad_proc_t, fad_base_name, FAD_ASSIGN, FAD_CALL_STMT, &
         FAD_INDEX, FAD_INTENT_OUT, FAD_VAR
     use fortad_lower, only: lower_source, lower_status_t
+    use fortad_op, only: fad_op
     use frontend_core, only: is_fixed_form_file, normalize_fixed_form_source_text
     implicit none
 
@@ -34,6 +35,7 @@ program fortad_cli
     logical :: source_first_inference
     integer :: unit, stat
 
+    call run_op_if_requested()
     call parse_arguments(input_path, output_path, output_directory, output_stem, &
         indep_list, directions, &
         proc_name, mode, module_name, roundtrip_only, &
@@ -138,6 +140,81 @@ program fortad_cli
     end if
 
 contains
+
+    subroutine run_op_if_requested()
+        !! `fortad op FILE [--proc NAME] [--op-version V] [--output PATH]`:
+        !! the operation with C entry points for Python frameworks.
+        use, intrinsic :: iso_fortran_env, only: error_unit, output_unit
+        character(len=4096) :: arg, value
+        character(len=:), allocatable :: path, from, version, output, text
+        type(fad_result_t) :: op
+        integer :: i, n, length, value_length, ios, out
+
+        n = command_argument_count()
+        if (n < 1) return
+        call get_command_argument(1, arg, length)
+        if (arg(1:length) /= "op") return
+        path = ""
+        from = ""
+        version = ""
+        output = ""
+        i = 2
+        do while (i <= n)
+            call get_command_argument(i, arg, length)
+            select case (arg(1:length))
+            case ("--proc", "--op-version", "--output")
+                if (i == n) call op_usage()
+                call get_command_argument(i + 1, value, value_length)
+                select case (arg(1:length))
+                case ("--proc")
+                    from = value(1:value_length)
+                case ("--op-version")
+                    version = value(1:value_length)
+                case default
+                    output = value(1:value_length)
+                end select
+                i = i + 2
+            case default
+                if (len(path) > 0 .or. arg(1:1) == "-") call op_usage()
+                path = arg(1:length)
+                i = i + 1
+            end select
+        end do
+        if (len(path) == 0) call op_usage()
+        call read_file(path, text, ios)
+        if (ios /= 0) then
+            write (error_unit, '(a)') "fortad op: cannot read "//path
+            error stop 2
+        end if
+        if (len(from) > 0) then
+            op = fad_op(text, from=from, version=version)
+        else
+            op = fad_op(text, version=version)
+        end if
+        if (.not. op%ok) then
+            write (error_unit, '(a)') op%message
+            error stop 1
+        end if
+        if (len(output) == 0) then
+            write (output_unit, '(a)', advance="no") op%code
+        else
+            open (newunit=out, file=output, status="replace", action="write", iostat=ios)
+            if (ios /= 0) then
+                write (error_unit, '(a)') "fortad op: cannot write "//output
+                error stop 2
+            end if
+            write (out, '(a)', advance="no") op%code
+            close (out)
+        end if
+        stop
+    end subroutine run_op_if_requested
+
+    subroutine op_usage()
+        use, intrinsic :: iso_fortran_env, only: error_unit
+        write (error_unit, '(a)') "usage: fortad op FILE [--proc NAME] "// &
+            "[--op-version V] [--output PATH]"
+        error stop 2
+    end subroutine op_usage
 
     subroutine register_call_rule(spec, stat)
         !! Register one `NAME:n_args:tangents|adjoints` call rule.

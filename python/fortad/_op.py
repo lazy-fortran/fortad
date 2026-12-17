@@ -1,0 +1,224 @@
+import ctypes
+import re
+
+import numpy as np
+
+_PTR = ctypes.c_void_p
+_ENTRY = [ctypes.POINTER(ctypes.c_int64)]
+_MESSAGE = 1024
+
+
+def contiguous(array):
+    """``array`` in C order, copied only if needed. Unlike
+    ``np.ascontiguousarray``, a 0-d array stays 0-d."""
+    return array if array.flags.c_contiguous else array.copy(order="C")
+
+
+class OperationError(RuntimeError):
+    """An operation returned a nonzero status."""
+
+
+def load(path):
+    """The shared library at ``path``."""
+    return Library(path)
+
+
+class Library:
+    def __init__(self, path):
+        self.path = str(path)
+        self._dll = ctypes.CDLL(self.path)
+
+    def op(self, name):
+        """The operation ``name``, described by its ``<name>_describe``."""
+        return Operation(self._dll, name)
+
+
+class _Arg:
+    def __init__(self, role, name, dims):
+        self.role = role
+        self.name = name
+        # Fortran extents, first axis first.
+        self.dims = [d.strip() for d in _split(dims)] if dims else []
+
+
+def _split(dims):
+    parts, depth, start = [], 0, 0
+    for k, c in enumerate(dims):
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif c == "," and depth == 0:
+            parts.append(dims[start:k])
+            start = k + 1
+    parts.append(dims[start:])
+    return parts
+
+
+_EXTENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ALLOWED = re.compile(r"^[A-Za-z0-9_+\-*/() ]+$")
+
+
+class Operation:
+    """One operation: call it for the value, or use ``jvp`` and ``vjp``."""
+
+    def __init__(self, dll, name):
+        self.name = name
+        describe = getattr(dll, name + "_describe")
+        describe.restype = ctypes.c_int
+        describe.argtypes = [ctypes.c_char_p, ctypes.c_size_t,
+                             ctypes.POINTER(ctypes.c_size_t)]
+        required = ctypes.c_size_t()
+        describe(None, 0, ctypes.byref(required))
+        buffer = ctypes.create_string_buffer(required.value)
+        if describe(buffer, required.value, ctypes.byref(required)) != 0:
+            raise OperationError(f"{name}_describe failed")
+        self.description = buffer.value.decode()
+        self._parse(self.description)
+        self._value = self._entry(dll, "value", 2)
+        self._jvp = self._entry(dll, "jvp", 4)
+        self._vjp = self._entry(dll, "vjp", 3)
+
+    def _parse(self, text):
+        lines = text.strip().splitlines()
+        if not lines or lines[0] != "fortad.op.v1" or lines[-1] != "end":
+            raise OperationError(f"{self.name}: not a fortad.op.v1 description")
+        self.version = "0"
+        self.ints, self.inputs, self.outputs = [], [], []
+        for line in lines[1:-1]:
+            words = line.split(None, 3)
+            if words[0] == "version":
+                self.version = words[1]
+            elif words[0] == "int":
+                self.ints.append(words[1])
+            elif words[0] in ("in", "out"):
+                arg = _Arg(words[0], words[1], words[3] if len(words) > 3 else "")
+                (self.inputs if words[0] == "in" else self.outputs).append(arg)
+
+    def _entry(self, dll, kind, n_pointer_lists):
+        function = getattr(dll, f"{self.name}_{kind}")
+        function.restype = ctypes.c_int
+        function.argtypes = (_ENTRY + [ctypes.POINTER(_PTR)]*n_pointer_lists +
+                             [ctypes.c_char_p, ctypes.c_size_t])
+        return function
+
+    def __repr__(self):
+        args = ", ".join(a.name for a in self.inputs)
+        outs = ", ".join(a.name for a in self.outputs)
+        return f"<fortad operation {self.name}({args}) -> ({outs}), version {self.version}>"
+
+    # Shapes ---------------------------------------------------------------
+
+    def bind(self, inputs, ints=None):
+        """Integer arguments, from ``ints`` and the extents of ``inputs``."""
+        values = dict(ints or {})
+        unknown = set(values) - set(self.ints)
+        if unknown:
+            raise TypeError(f"{self.name}: no integer argument {sorted(unknown)}")
+        if len(inputs) != len(self.inputs):
+            raise TypeError(f"{self.name} takes {len(self.inputs)} inputs, "
+                            f"got {len(inputs)}")
+        for arg, value in zip(self.inputs, inputs):
+            shape = np.shape(value)[::-1]
+            if len(shape) != len(arg.dims):
+                raise ValueError(f"{self.name}: input {arg.name} has rank "
+                                 f"{len(arg.dims)}, got shape {np.shape(value)}")
+            for extent, size in zip(arg.dims, shape):
+                if _EXTENT.match(extent) and extent in self.ints:
+                    if values.setdefault(extent, size) != size:
+                        raise ValueError(f"{self.name}: {extent} is {values[extent]} "
+                                         f"but {arg.name} has extent {size}")
+        missing = [n for n in self.ints if n not in values]
+        if missing:
+            raise TypeError(f"{self.name}: pass {missing} as keywords")
+        for arg, value in zip(self.inputs, inputs):
+            want = self.shape(arg, values)
+            if np.shape(value) != want:
+                raise ValueError(f"{self.name}: input {arg.name} needs shape {want}, "
+                                 f"got {np.shape(value)}")
+        return values
+
+    def shape(self, arg, ints):
+        """Python shape of ``arg``: the Fortran extents, reversed."""
+        extents = []
+        for extent in arg.dims:
+            if not _ALLOWED.match(extent):
+                raise OperationError(f"{self.name}: cannot evaluate extent {extent!r}")
+            extents.append(int(eval(extent, {"__builtins__": {}}, dict(ints))))
+        return tuple(extents[::-1])
+
+    def output_shapes(self, ints):
+        return [self.shape(arg, ints) for arg in self.outputs]
+
+    # Calls ----------------------------------------------------------------
+
+    def _call(self, function, ints, *groups):
+        int_array = (ctypes.c_int64*max(1, len(self.ints)))(*[ints[n] for n in self.ints])
+        lists = []
+        for group in groups:
+            lists.append((_PTR*max(1, len(group)))(*[a.ctypes.data for a in group]))
+        message = ctypes.create_string_buffer(_MESSAGE)
+        status = function(int_array, *lists, message, _MESSAGE)
+        if status != 0:
+            raise OperationError(f"{self.name}: {message.value.decode() or status}")
+
+    @staticmethod
+    def _array(value, name):
+        array = np.asarray(value)
+        if array.dtype != np.float64:
+            raise TypeError(f"{name} must be float64, got {array.dtype}")
+        if not array.flags.c_contiguous:
+            # A copy here would be hidden; the caller decides.
+            raise ValueError(f"{name} must be C-contiguous; make a contiguous copy")
+        return array
+
+    def _outputs(self, ints):
+        return [np.empty(s) for s in self.output_shapes(ints)]
+
+    def value(self, inputs, ints=None, out=None):
+        """Outputs, as a list, for ``inputs`` in declaration order. With
+        ``out``, the outputs are written into those arrays."""
+        inputs = [self._array(v, a.name) for v, a in zip(inputs, self.inputs)]
+        ints = self.bind(inputs, ints)
+        if out is None:
+            outputs = self._outputs(ints)
+        else:
+            outputs = [self._array(o, a.name) for o, a in zip(out, self.outputs)]
+            for o, s, a in zip(outputs, self.output_shapes(ints), self.outputs):
+                if o.shape != s or not o.flags.writeable:
+                    raise ValueError(f"{self.name}: output {a.name} needs a writable "
+                                     f"array of shape {s}")
+        self._call(self._value, ints, inputs, outputs)
+        return outputs
+
+    def __call__(self, *inputs, **ints):
+        outputs = self.value(inputs, ints)
+        return outputs[0] if len(outputs) == 1 else tuple(outputs)
+
+    def jvp(self, inputs, tangents, ints=None):
+        """``(outputs, output_tangents)`` for input ``tangents``."""
+        inputs = [self._array(v, a.name) for v, a in zip(inputs, self.inputs)]
+        ints = self.bind(inputs, ints)
+        tangents = [self._array(t, a.name + " tangent") for t, a in zip(tangents, self.inputs)]
+        for t, x, a in zip(tangents, inputs, self.inputs):
+            if t.shape != x.shape:
+                raise ValueError(f"{self.name}: tangent of {a.name} has shape {t.shape}")
+        outputs = self._outputs(ints)
+        output_tangents = self._outputs(ints)
+        self._call(self._jvp, ints, inputs, tangents, outputs, output_tangents)
+        return outputs, output_tangents
+
+    def vjp(self, inputs, cotangents, ints=None):
+        """Input cotangents, summed over outputs, for output ``cotangents``."""
+        inputs = [self._array(v, a.name) for v, a in zip(inputs, self.inputs)]
+        ints = self.bind(inputs, ints)
+        cotangents = [self._array(c, a.name + " cotangent")
+                      for c, a in zip(cotangents, self.outputs)]
+        if len(cotangents) != len(self.outputs):
+            raise TypeError(f"{self.name}: one cotangent per output")
+        for c, s, a in zip(cotangents, self.output_shapes(ints), self.outputs):
+            if c.shape != s:
+                raise ValueError(f"{self.name}: cotangent of {a.name} needs shape {s}")
+        adjoints = [np.empty_like(x) for x in inputs]
+        self._call(self._vjp, ints, inputs, cotangents, adjoints)
+        return adjoints

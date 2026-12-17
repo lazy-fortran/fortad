@@ -1,0 +1,151 @@
+"""fortad operations from NumPy, JAX, PyTorch and Warp against closed forms.
+
+resid: r(i) = p u(i)^2 - sin u(i)
+field: b(i,j) = s a(i,j)^2, e = s^2, with a declared a(n, m)
+"""
+import numpy as np
+import pytest
+
+from fortad import OperationError
+from fortad.testing import check_operation
+
+RTOL = 1e-13
+
+
+def data(n=50, m=3):
+    u = 0.5 + 1e-2*np.arange(1, n + 1)
+    p = np.float64(1.3)
+    # Python shape (m, n) is Fortran a(n, m).
+    a = np.sin(0.1*np.arange(1, n + 1)[None, :] + np.arange(1, m + 1)[:, None])
+    s = np.float64(0.8)
+    return u, p, a, s
+
+
+def resid_vjp(u, p, w):
+    return w*(2*p*u - np.cos(u)), np.sum(w*u**2)
+
+
+def test_description_and_numpy(library):
+    resid, field = library.op("resid"), library.op("field")
+    assert resid.version == "1" and resid.ints == ["n"]
+    assert [a.name for a in field.outputs] == ["b", "e"]
+    u, p, a, s = data()
+    np.testing.assert_allclose(resid(u, p), p*u**2 - np.sin(u), rtol=RTOL)
+    b, e = field(a, s)
+    np.testing.assert_allclose(b, s*a**2, rtol=RTOL)
+    assert e.shape == () and np.isclose(e, s*s, rtol=RTOL)
+    w = np.cos(u)
+    ub, pb = resid.vjp((u, p), (w,))
+    want_u, want_p = resid_vjp(u, p, w)
+    np.testing.assert_allclose(ub, want_u, rtol=RTOL)
+    np.testing.assert_allclose(pb, want_p, rtol=1e-12)
+    wb, we = np.cos(a), np.float64(-1.5)
+    ab, sb = field.vjp((a, s), (wb, we))
+    np.testing.assert_allclose(ab, 2*s*a*wb, rtol=RTOL)
+    np.testing.assert_allclose(sb, np.sum(wb*a**2) + 2*s*we, rtol=1e-12)
+
+
+def test_gradient_kit(library):
+    u, p, a, s = data()
+    for op, inputs in ((library.op("resid"), [u, p]), (library.op("field"), [a, s])):
+        errors = check_operation(op, inputs)
+        assert errors["adjoint"] < 1e-12 and errors["finite_difference"] < 1e-6
+
+
+def test_refusals(library):
+    resid = library.op("resid")
+    u, p, _, _ = data()
+    with pytest.raises(TypeError, match="float64"):
+        resid(u.astype(np.float32), p)
+    with pytest.raises(ValueError, match="C-contiguous"):
+        resid(np.repeat(u, 2)[::2], p)
+    with pytest.raises(ValueError, match="n is"):
+        resid(u, p, n=len(u) + 1)
+    with pytest.raises(TypeError, match="no integer argument"):
+        resid(u, p, m=3)
+
+
+def test_jax(library):
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+    jnp = jax.numpy
+    import fortad.jax
+    resid = fortad.jax.function(library.op("resid"))
+    field = fortad.jax.function(library.op("field"))
+    u, p, a, s = data()
+    w = np.cos(u)
+    loss = lambda u, p: jnp.sum(jnp.asarray(w)*resid(u, p))
+    gu, gp = jax.jit(jax.grad(loss, argnums=(0, 1)))(u, p)
+    want_u, want_p = resid_vjp(u, p, w)
+    np.testing.assert_allclose(gu, want_u, rtol=RTOL)
+    np.testing.assert_allclose(gp, want_p, rtol=1e-12)
+    # vmap over a batch of p: one call per element.
+    ps = jnp.array([0.5, 1.0, 1.5])
+    gps = jax.vmap(jax.grad(loss, argnums=1), in_axes=(None, 0))(u, ps)
+    np.testing.assert_allclose(gps, [np.sum(w*u**2)]*3, rtol=1e-12)
+    wb = np.cos(a)
+
+    def field_loss(a, s):
+        b, e = field(a, s)
+        return jnp.sum(jnp.asarray(wb)*b) - 1.5*e
+
+    ga, gs = jax.grad(field_loss, argnums=(0, 1))(a, s)
+    np.testing.assert_allclose(ga, 2*s*a*wb, rtol=RTOL)
+    np.testing.assert_allclose(gs, np.sum(wb*a**2) - 3*s, rtol=1e-12)
+
+
+def test_torch(library):
+    torch = pytest.importorskip("torch")
+    import fortad.torch
+    resid = fortad.torch.function(library.op("resid"))
+    field = fortad.torch.function(library.op("field"))
+    u0, p0, a0, s0 = data()
+    u = torch.tensor(u0, requires_grad=True)
+    p = torch.tensor(p0, requires_grad=True)
+    w = np.cos(u0)
+    (torch.tensor(w)*resid(u, p)).sum().backward()
+    want_u, want_p = resid_vjp(u0, p0, w)
+    np.testing.assert_allclose(u.grad.numpy(), want_u, rtol=RTOL)
+    np.testing.assert_allclose(p.grad.numpy(), want_p, rtol=1e-12)
+    assert torch.autograd.gradcheck(
+        field, (torch.tensor(a0[:, :5], requires_grad=True),
+                torch.tensor(s0, requires_grad=True)))
+    with pytest.raises(TypeError, match="float64"):
+        resid(u.float(), p)
+
+
+def test_warp(library):
+    wp = pytest.importorskip("warp")
+    wp.config.quiet = True
+    import fortad.warp
+    resid = fortad.warp.function(library.op("resid"))
+    u0, p0, _, _ = data()
+    w0 = np.cos(u0)
+
+    @wp.kernel
+    def weighted(r: wp.array(dtype=wp.float64), w: wp.array(dtype=wp.float64),
+                 loss: wp.array(dtype=wp.float64)):
+        i = wp.tid()
+        wp.atomic_add(loss, 0, w[i]*r[i])
+
+    u = wp.array(u0, dtype=wp.float64, device="cpu", requires_grad=True)
+    p = wp.array([p0], dtype=wp.float64, device="cpu", requires_grad=True)
+    w = wp.array(w0, dtype=wp.float64, device="cpu")
+    loss = wp.zeros(1, dtype=wp.float64, device="cpu", requires_grad=True)
+    with wp.Tape() as tape:
+        r = resid(u, p)
+        wp.launch(weighted, dim=len(u0), inputs=[r, w, loss], device="cpu")
+    tape.backward(loss=loss)
+    want_u, want_p = resid_vjp(u0, p0, w0)
+    np.testing.assert_allclose(r.numpy(), p0*u0**2 - np.sin(u0), rtol=RTOL)
+    np.testing.assert_allclose(u.grad.numpy(), want_u, rtol=RTOL)
+    np.testing.assert_allclose(p.grad.numpy()[0], want_p, rtol=1e-12)
+    with pytest.raises(TypeError, match="float64"):
+        resid(wp.array(u0.astype(np.float32), device="cpu"), p)
+
+
+def test_status_error_reaches_python(library):
+    # A wrong description makes the call fail before it reaches Fortran.
+    with pytest.raises(AttributeError):
+        library.op("missing")
+    assert issubclass(OperationError, RuntimeError)

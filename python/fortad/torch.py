@@ -1,0 +1,57 @@
+"""fortad operations as PyTorch functions with autograd.
+
+    import fortad, fortad.torch
+    resid = fortad.torch.function(fortad.load("libresid.so").op("resid"))
+    resid(u, p).sum().backward()
+
+Inputs are float64 CPU tensors. Other dtypes or devices are refused rather
+than converted, because a conversion would copy behind the caller's back.
+Gradients come from the operation's VJP.
+"""
+import torch
+
+
+def _numpy(tensor, op, name):
+    if not isinstance(tensor, torch.Tensor):
+        raise TypeError(f"{op.name}: {name} must be a tensor")
+    if tensor.device.type != "cpu":
+        raise ValueError(f"{op.name}: {name} is on {tensor.device}; "
+                         "fortad operations run on the CPU")
+    if tensor.dtype != torch.float64:
+        raise TypeError(f"{op.name}: {name} must be float64, got {tensor.dtype}")
+    return tensor.detach().numpy()
+
+
+class _Apply(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, op, ints, *inputs):
+        arrays = [_numpy(x, op, a.name) for x, a in zip(inputs, op.inputs)]
+        outputs = op.value(arrays, ints)
+        ctx.op, ctx.ints = op, ints
+        ctx.save_for_backward(*inputs)
+        result = tuple(torch.from_numpy(o) for o in outputs)
+        return result[0] if len(result) == 1 else result
+
+    @staticmethod
+    def backward(ctx, *cotangents):
+        op, ints = ctx.op, ctx.ints
+        inputs = [_numpy(x, op, a.name) for x, a in zip(ctx.saved_tensors, op.inputs)]
+        arrays = [_numpy(c.contiguous(), op, a.name + " cotangent")
+                  for c, a in zip(cotangents, op.outputs)]
+        adjoints = op.vjp(inputs, arrays, ints)
+        return (None, None, *(torch.from_numpy(a) for a in adjoints))
+
+
+def function(op):
+    """``f(*inputs, **ints)`` computing ``op``, differentiable by autograd."""
+
+    def call(*inputs, **ints):
+        if len(inputs) != len(op.inputs):
+            raise TypeError(f"{op.name} takes {len(op.inputs)} inputs, got {len(inputs)}")
+        resolved = op.bind([_numpy(x, op, a.name) for x, a in zip(inputs, op.inputs)],
+                           ints)
+        return _Apply.apply(op, resolved, *inputs)
+
+    call.__name__ = op.name
+    call.__doc__ = f"{op!r} for PyTorch."
+    return call

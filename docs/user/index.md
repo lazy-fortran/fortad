@@ -1,6 +1,7 @@
 ---
 title: User guide
 ordered_subpage: products.md
+                 python.md
                  cli.md
                  library.md
                  support.md
