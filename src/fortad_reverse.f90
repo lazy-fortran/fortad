@@ -7837,7 +7837,13 @@ contains
             s%kind = FAD_ASSIGN
             s%target = target_text
             lhs = adjoint%add_expr(expr_var(target_text))
-            s%value = fad_add(adjoint, lhs, seed)
+            ! A scalar broadcast into an array expression, as y in x*y,
+            ! receives the sum of the array seed.
+            if (scalar_target(di, node_text) .and. array_seed(seed)) then
+                s%value = fad_add(adjoint, lhs, fad_fn1(adjoint, "sum", seed))
+            else
+                s%value = fad_add(adjoint, lhs, seed)
+            end if
             ignored = adjoint%add_stmt(s)
 
         case (FAD_BINOP)
@@ -8021,6 +8027,33 @@ contains
                 ignored = adjoint%add_stmt(s)
             end block
         end select
+
+    contains
+
+        logical function scalar_target(target_di, text) result(yes)
+            integer, intent(in) :: target_di
+            character(len=*), intent(in) :: text
+
+            yes = .false.
+            if (target_di <= 0) return
+            if (index(text, "%") > 0) return
+            yes = .not. primal%decls(target_di)%is_array
+        end function scalar_target
+
+        logical function array_seed(seed_idx) result(yes)
+            !! Whether the seed is a variable declared as an array: a
+            !! materialised partial or an array adjoint.
+            integer, intent(in) :: seed_idx
+            integer :: sdi
+
+            yes = .false.
+            if (seed_idx <= 0 .or. seed_idx > adjoint%n_exprs) return
+            if (adjoint%exprs(seed_idx)%kind /= FAD_VAR) return
+            sdi = adjoint%decl_index(adjoint%exprs(seed_idx)%text)
+            if (sdi == 0) return
+            yes = adjoint%decls(sdi)%is_array
+        end function array_seed
+
     end subroutine accumulate
 
     function index_text(p, idx) result(text)
@@ -8164,7 +8197,12 @@ contains
         if (idx <= 0) return
         if (idx > adjoint%n_exprs) return
         select case (adjoint%exprs(idx)%kind)
+        case (FAD_CALL)
+            ! A whole-array reduction is a scalar, whatever its argument.
+            if (scalar_reduction(adjoint%exprs(idx))) return
         case (FAD_VAR)
+            ! A component of one element, as models(2)%scale, is a scalar.
+            if (scalar_component(adjoint%exprs(idx))) return
             call ssa_base_of(ssa, adjoint%exprs(idx)%text, base)
             di = primal%decl_index_of(base)
             if (di > 0) then
@@ -8232,6 +8270,59 @@ contains
         end do
     end function array_decl_in_expr
 
+    logical function scalar_component(e) result(yes)
+        !! A component path whose last component has rank zero and whose
+        !! earlier parts are all subscripted elements, as models(2)%scale.
+        type(fad_expr_t), intent(in) :: e
+        character(len=:), allocatable :: text
+        integer :: i, depth, start
+
+        yes = .false.
+        ! FortFront's rank where known. An inlined type-bound receiver
+        ! arrives without it, and then the path text decides.
+        if (e%component_rank > 0) return
+        text = trim(e%text)
+        if (index(text, ":") > 0) return
+        depth = 0
+        start = 1
+        do i = 1, len(text)
+            select case (text(i:i))
+            case ("(")
+                depth = depth + 1
+            case (")")
+                depth = depth - 1
+            case ("%")
+                if (depth == 0) then
+                    if (text(i - 1:i - 1) /= ")") return
+                    start = i + 1
+                end if
+            end select
+        end do
+        yes = start > 1
+    end function scalar_component
+
+    logical function scalar_reduction(e) result(yes)
+        !! A reduction intrinsic called without DIM, or DOT_PRODUCT.
+        type(fad_expr_t), intent(in) :: e
+        integer :: n
+
+        yes = .false.
+        n = 0
+        if (allocated(e%args)) n = size(e%args)
+        select case (lower_name(trim(e%text)))
+        case ("dot_product")
+            yes = .true.
+        case ("sum", "product", "maxval", "minval", "norm2")
+            ! The second positional argument of these is DIM or, for SUM,
+            ! PRODUCT, MAXVAL and MINVAL, a MASK, which keeps the result
+            ! scalar.
+            yes = n == 1
+            if (n == 2 .and. allocated(e%call_arg_names)) then
+                yes = lower_name(trim(e%call_arg_names(2))) == "mask"
+            end if
+        end select
+    end function scalar_reduction
+
     function deferred_dims(dims) result(out)
         !! Convert a declared rank to deferred dimensions for an allocatable.
         character(len=*), intent(in) :: dims
@@ -8281,6 +8372,8 @@ contains
         if (idx <= 0 .or. idx > src%n_exprs) return
         e%kind = src%exprs(idx)%kind
         e%is_array_section = src%exprs(idx)%is_array_section
+        ! Shape analysis of reverse partials reads the component's rank.
+        e%component_rank = src%exprs(idx)%component_rank
         if (e%kind == FAD_VAR .or. e%kind == FAD_INDEX) then
             call component_snapshot_lookup(ssa, emit_expr(src, idx), name)
             if (len_trim(name) > 0) then
