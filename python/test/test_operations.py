@@ -151,6 +151,21 @@ def test_warp(library):
         resid(wp.array(u0.astype(np.float32), device="cpu"), p)
 
 
+def test_warp_empty_output(library):
+    # field with m = 0: b(n, 0) is empty and the gradient of s comes from e.
+    wp = pytest.importorskip("warp")
+    wp.config.quiet = True
+    import fortad.warp
+    field = fortad.warp.function(library.op("field"))
+    _, _, a0, s0 = data(m=0)
+    a = wp.array(a0, dtype=wp.float64, device="cpu", requires_grad=True)
+    s = wp.array([s0], dtype=wp.float64, device="cpu", requires_grad=True)
+    with wp.Tape() as tape:
+        b, e = field(a, s)
+    tape.backward(grads={e: wp.array([1.0], dtype=wp.float64, device="cpu")})
+    np.testing.assert_allclose(s.grad.numpy(), [2*s0], rtol=RTOL)
+
+
 def test_status_error_reaches_python(library):
     # A wrong description makes the call fail before it reaches Fortran.
     with pytest.raises(AttributeError):
