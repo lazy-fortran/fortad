@@ -52,6 +52,13 @@ def test_gradient_kit(library):
         assert errors["adjoint"] < 1e-12 and errors["finite_difference"] < 1e-6
 
 
+def test_gradient_kit_empty_output(library):
+    # field with m = 0: the output b(n, 0) is empty.
+    _, _, a, s = data(m=0)
+    errors = check_operation(library.op("field"), [a, s])
+    assert errors["adjoint"] < 1e-12 and errors["finite_difference"] < 1e-6
+
+
 def test_refusals(library):
     resid = library.op("resid")
     u, p, _, _ = data()
