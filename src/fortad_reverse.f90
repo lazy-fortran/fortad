@@ -79,6 +79,11 @@ module fortad_reverse
         !> the reverse sweep needs, blank where none is needed, and the
         !> counter of the call's executions.
         character(len=64), allocatable :: snap(:)
+        !> The per-iteration store of an `out` or `inout` actual as it stood
+        !> just before the call, blank where its value on entry to the
+        !> iteration is the same because no other statement of the loop
+        !> writes it.
+        character(len=64), allocatable :: pre(:)
         character(len=:), allocatable :: counter
         integer :: line = 0
     end type call_record_t
@@ -4744,9 +4749,10 @@ contains
             rec%calls(c)%name = name
             rec%calls(c)%line = primal%stmts(k)%line
             n = size(primal%stmts(k)%call_args)
-            allocate (rec%calls(c)%args(n), rec%calls(c)%snap(n))
+            allocate (rec%calls(c)%args(n), rec%calls(c)%snap(n), rec%calls(c)%pre(n))
             rec%calls(c)%args = ""
             rec%calls(c)%snap = ""
+            rec%calls(c)%pre = ""
             rec%calls(c)%counter = prefix//"_c"//itoa(c)//"_n"
             ignored = adjoint%add_decl_fields(rec%calls(c)%counter, "integer", &
                 FAD_INTENT_NONE, .false., .false., .false., .false., "")
@@ -4774,10 +4780,6 @@ contains
                 if (intent == "in") then
                     if (.not. call_rule_reads_arg(name, j)) cycle
                     if (.not. written_in_loop(base, 0)) cycle
-                else if (written_in_loop(base, k)) then
-                    call refuse_call(k, "overwrites '"//base//"', which another "// &
-                        "statement of the loop also writes")
-                    return
                 end if
                 if (primal%decls(di)%is_array) then
                     if (index(primal%decls(di)%dims, ",") > 0) then
@@ -4789,6 +4791,12 @@ contains
                 rec%calls(c)%snap(j) = prefix//"_c"//itoa(c)//"_a"//itoa(j)
                 call declare_store(trim(rec%calls(c)%snap(j)), base, di, total)
                 if (intent == "in") cycle
+                ! Another statement of the iteration writes it too, so its
+                ! value before the call differs from that on entry.
+                if (written_in_loop(base, k)) then
+                    rec%calls(c)%pre(j) = prefix//"_c"//itoa(c)//"_p"//itoa(j)
+                    call declare_store(trim(rec%calls(c)%pre(j)), base, di, total)
+                end if
                 call ssa_lookup(ssa, base, current)
                 if (is_known_name(rec%entry_var, rec%n_entry, current)) cycle
                 rec%n_entry = rec%n_entry + 1
@@ -4888,7 +4896,7 @@ contains
         integer, intent(in) :: at, c
         type(loop_record_t), intent(inout) :: rec
         type(reverse_status_t), intent(inout) :: status
-        type(fad_stmt_t) :: st
+        type(fad_stmt_t) :: st, call_stmt
         type(fad_decl_t) :: d
         character(len=:), allocatable :: actual
         integer :: j, di, ignored
@@ -4917,7 +4925,7 @@ contains
                 end if
             end if
         end do
-        ignored = adjoint%add_stmt(st)
+        call_stmt = st
 
         call reset_reverse_statement(st)
         st%kind = FAD_ASSIGN
@@ -4926,6 +4934,14 @@ contains
             adjoint%add_expr(expr_var(rec%calls(c)%counter)), &
             adjoint%add_expr(expr_const("1"))))
         ignored = adjoint%add_stmt(st)
+        do j = 1, size(rec%calls(c)%pre)
+            if (len_trim(rec%calls(c)%pre(j)) == 0) cycle
+            st%target = snap_target(primal, rec%calls(c)%args(j), &
+                rec%calls(c)%pre(j), rec%calls(c)%counter)
+            st%value = adjoint%add_expr(expr_var(trim(rec%calls(c)%args(j))))
+            ignored = adjoint%add_stmt(st)
+        end do
+        ignored = adjoint%add_stmt(call_stmt)
         do j = 1, size(rec%calls(c)%snap)
             if (len_trim(rec%calls(c)%snap(j)) == 0) cycle
             st%target = snap_target(primal, rec%calls(c)%args(j), &
@@ -4987,8 +5003,8 @@ contains
         !! The reverse of call `c` of a loop body.
         !!
         !! The rule's adjoint statements see every actual as it stood after
-        !! the call. What the call overwrote then goes back to its value on
-        !! entry to the iteration, for the statements before the call.
+        !! the call. What the call overwrote then goes back to its value
+        !! before the call, for the statements before it.
         type(fad_proc_t), intent(in) :: primal
         type(fad_proc_t), intent(inout) :: adjoint
         type(loop_record_t), intent(in) :: rec
@@ -5003,6 +5019,15 @@ contains
         if (.not. status%ok) return
         do j = 1, size(rec%calls(c)%args)
             if (call_rule_intent(rec%calls(c)%name, j) == "in") cycle
+            if (len_trim(rec%calls(c)%pre(j)) > 0) then
+                call reset_reverse_statement(st)
+                st%kind = FAD_ASSIGN
+                st%target = trim(rec%calls(c)%args(j))
+                st%value = snap_value(primal, adjoint, rec%calls(c)%args(j), &
+                    rec%calls(c)%pre(j), rec%calls(c)%counter)
+                ignored = adjoint%add_stmt(st)
+                cycle
+            end if
             do k = 1, rec%n_entry
                 if (trim(rec%entry_var(k)) /= trim(rec%calls(c)%args(j))) cycle
                 call reset_reverse_statement(st)
