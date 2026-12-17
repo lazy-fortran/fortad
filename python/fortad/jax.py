@@ -18,8 +18,10 @@ import numpy as np
 from ._op import contiguous
 
 
-def function(op):
-    """``f(*inputs, **ints)`` computing ``op``, differentiable by ``jax.grad``."""
+def function(op, on_error="raise"):
+    """``f(*inputs, **ints)`` computing ``op``, differentiable by ``jax.grad``.
+    A failure raises inside the callback, which JAX reports as a runtime
+    error carrying the message; ``on_error="nan"`` gives NaN instead."""
 
     @functools.lru_cache(maxsize=None)
     def bound(ints_items, shapes):
@@ -34,12 +36,12 @@ def function(op):
                     for v, s in zip(values, declared)]
 
         def host_value(*inputs):
-            return tuple(op.value(host(inputs, shapes), ints))
+            return tuple(op.value(host(inputs, shapes), ints, on_error=on_error))
 
         def host_vjp(*args):
             inputs = host(args[:len(shapes)], shapes)
             cotangents = host(args[len(shapes):], out_shapes)
-            return tuple(op.vjp(inputs, cotangents, ints))
+            return tuple(op.vjp(inputs, cotangents, ints, on_error=on_error))
 
         @jax.custom_vjp
         def f(*inputs):

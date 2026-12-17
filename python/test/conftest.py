@@ -10,7 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TRIDIAG_RULE = ("tridiag_solve:6:"
                 "call tridiag_solve_tangent($1, $2, $3, $4, $6, $2d, $3d, $4d, $5d, $6d)|"
                 "call tridiag_solve_adjoint($1, $2, $3, $4, $6, $6b, $2b, $3b, $4b, $5b)")
-OPS = {"resid": [], "field": [], "poisson": ["--call-rule", TRIDIAG_RULE]}
+OPS = {"resid": [], "field": [], "poisson": ["--call-rule", TRIDIAG_RULE], "checked": []}
 
 
 @pytest.fixture(scope="session")

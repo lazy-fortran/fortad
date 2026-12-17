@@ -2,8 +2,12 @@ module fortad_op
     !! A differentiable operation with C entry points, for Python frameworks.
     !!
     !! `fad_op` takes a subroutine whose arguments are integer scalars with
-    !! intent(in), and real(8) scalars and explicit-shape arrays with intent(in)
-    !! or intent(out). It returns standard Fortran holding the subroutine, its
+    !! intent(in), real(8) scalars and explicit-shape arrays with intent(in)
+    !! or intent(out), and optionally, as the last argument, an integer
+    !! intent(out) status: 0 on success, otherwise one of the fortad codes
+    !! (1 invalid input, 2 not converged, 3 singular, 4 derivative
+    !! unavailable, 5 internal). Routines that set it do so only on failure,
+    !! so a failure stays set through later calls. It returns standard Fortran holding the subroutine, its
     !! tangent and one adjoint per output, and these `bind(c)` entry points:
     !!
     !!     int <op>_value(const int64_t ints[], void *inputs[], void *outputs[],
@@ -17,7 +21,8 @@ module fortad_op
     !! Arguments are in declaration order within each class: integers, inputs,
     !! outputs. Every real pointer addresses contiguous storage in Fortran order.
     !! Entry points never modify an input, a tangent or a cotangent, overwrite
-    !! their outputs, keep no state between calls and return 0 on success.
+    !! their outputs, keep no state between calls and return 0 on success, or
+    !! the operation's status with a message.
     !! `<op>_vjp` returns the sum over outputs of each output's adjoint.
     !!
     !! `<op>_describe` writes this description, one item per line:
@@ -28,6 +33,7 @@ module fortad_op
     !!     int <name>
     !!     in <name> real64 [<dims>]
     !!     out <name> real64 [<dims>]
+    !!     status <name>
     !!     end
     !!
     !! where `<dims>` is the declared extent list, for example `n` or `n, m`,
@@ -41,7 +47,7 @@ module fortad_op
 
     public :: fad_op
 
-    integer, parameter :: ARG_INT = 1, ARG_IN = 2, ARG_OUT = 3
+    integer, parameter :: ARG_INT = 1, ARG_IN = 2, ARG_OUT = 3, ARG_STATUS = 4
     character(len=1), parameter :: nl = achar(10)
 
     type :: arg_t
@@ -197,8 +203,16 @@ contains
                 args(i)%dims = d%dims
             end if
             if (is_integer(d%type_name)) then
+                ! The last dummy may be an integer intent(out) status, 0 on
+                ! success, which the entry points return.
+                if (.not. d%is_array .and. d%intent == FAD_INTENT_OUT .and. &
+                    i == size(primal%params)) then
+                    args(i)%role = ARG_STATUS
+                    cycle
+                end if
                 if (d%is_array .or. d%intent /= FAD_INTENT_IN) then
-                    message = what//"is an integer that is not an intent(in) scalar"
+                    message = what//"is an integer that is not an intent(in) scalar "// &
+                        "or the trailing intent(out) status"
                     return
                 end if
                 args(i)%role = ARG_INT
@@ -319,6 +333,8 @@ contains
                 describe = describe//"in "//args(i)%name//" real64 "//args(i)%dims//nl
             case (ARG_OUT)
                 describe = describe//"out "//args(i)%name//" real64 "//args(i)%dims//nl
+            case (ARG_STATUS)
+                describe = describe//"status "//args(i)%name//nl
             end select
         end do
         describe = describe//"end"//nl
@@ -340,7 +356,9 @@ contains
         code = code//view_decls(args, ARG_IN, "")//view_decls(args, ARG_OUT, "")
         code = code//int_assign(args)
         code = code//views(args, ARG_IN, "", "inputs")//views(args, ARG_OUT, "", "outputs")
+        code = code//status_reset(args)
         code = code//"        call "//op//"("//joined_names(args)//")"//nl
+        code = code//status_return(op, args)
         code = code//entry_tail(op//"_value")
 
         ! jvp
@@ -356,7 +374,9 @@ contains
             views(args, ARG_IN, "_d", "input_tangents")
         code = code//views(args, ARG_OUT, "", "outputs")// &
             views(args, ARG_OUT, "_d", "output_tangents")
+        code = code//status_reset(args)
         code = code//"        call "//op//"_fad_jvp("//joined(jvp_params)//")"//nl
+        code = code//status_return(op, args)
         code = code//entry_tail(op//"_jvp")
 
         ! vjp: per output, a fresh seed copy, scratch primal outputs, summed adjoints
@@ -389,12 +409,14 @@ contains
             if (.not. known_params(params, args, "_b", message)) return
             ! The sweep zeroes its seed, and inputs stay unchanged.
             code = code//"        "//args(i)%name//"_b = fad_seed_"//args(i)%name//nl
+            code = code//status_reset(args)
             code = code//"        call "//vjp_name//"("//joined(params)//")"//nl
+            code = code//status_return(op, args)
             code = code//accumulate(args)
         end do
         code = code//entry_tail(op//"_vjp")
 
-        code = code//describe_function(op, describe)
+        code = code//put_message_text()//describe_function(op, describe)
         code = code//nl//"end module "//op//"_op"//nl
     end function op_module
 
@@ -410,12 +432,16 @@ contains
             "            import :: c_double"//nl// &
             "            implicit none"//nl
         do i = 1, size(args)
-            if (args(i)%role /= ARG_INT) cycle
-            code = code//"            "//args(i)%type_name//", intent(in) :: "// &
-                args(i)%name//nl
+            if (args(i)%role == ARG_INT) then
+                code = code//"            "//args(i)%type_name//", intent(in) :: "// &
+                    args(i)%name//nl
+            else if (args(i)%role == ARG_STATUS) then
+                code = code//"            "//args(i)%type_name//", intent(out) :: "// &
+                    args(i)%name//nl
+            end if
         end do
         do i = 1, size(args)
-            if (args(i)%role == ARG_INT) cycle
+            if (args(i)%role == ARG_INT .or. args(i)%role == ARG_STATUS) cycle
             intent = "in"
             if (args(i)%role == ARG_OUT) intent = "out"
             ! real(c_double) is the kind every accepted real spelling names.
@@ -426,6 +452,36 @@ contains
         end do
         code = code//"        end subroutine "//op//nl//"    end interface"//nl
     end function primal_interface
+
+    function status_reset(args) result(code)
+        type(arg_t), intent(in) :: args(:)
+        character(len=:), allocatable :: code
+        integer :: i
+
+        code = ""
+        do i = 1, size(args)
+            if (args(i)%role == ARG_STATUS) code = "        "//args(i)%name//" = 0"//nl
+        end do
+    end function status_reset
+
+    function status_return(op, args) result(code)
+        !! Return the operation's status, Go style, right after the call.
+        character(len=*), intent(in) :: op
+        type(arg_t), intent(in) :: args(:)
+        character(len=:), allocatable :: code
+        integer :: i
+
+        code = ""
+        do i = 1, size(args)
+            if (args(i)%role /= ARG_STATUS) cycle
+            code = "        if ("//args(i)%name//" /= 0) then"//nl// &
+                "            status = int("//args(i)%name//", c_int)"//nl// &
+                "            call put_message(message, capacity, """//op// &
+                """, status)"//nl// &
+                "            return"//nl// &
+                "        end if"//nl
+        end do
+    end function status_return
 
     function entry_head(name, dummies, pointer_decls) result(code)
         character(len=*), intent(in) :: name, dummies, pointer_decls
@@ -456,7 +512,7 @@ contains
 
         code = ""
         do i = 1, size(args)
-            if (args(i)%role == ARG_INT) &
+            if (args(i)%role == ARG_INT .or. args(i)%role == ARG_STATUS) &
                 code = code//"    "//args(i)%type_name//" :: "//args(i)%name//nl
         end do
     end function int_locals
@@ -557,6 +613,25 @@ contains
                 args(i)%name//" + "//args(i)%name//"_b"//nl
         end do
     end function accumulate
+
+    function put_message_text() result(code)
+        character(len=:), allocatable :: code
+
+        code = "    subroutine put_message(message, capacity, op, code)"//nl// &
+            "    character(kind=c_char), intent(out) :: message(*)"//nl// &
+            "    integer(c_size_t), value :: capacity"//nl// &
+            "    character(len=*), intent(in) :: op"//nl// &
+            "    integer(c_int), intent(in) :: code"//nl// &
+            "    character(len=128) :: text"//nl// &
+            "    integer :: k, n"//nl// &
+            "        write (text, '(a, a, i0)') op, "": status "", code"//nl// &
+            "        n = min(len_trim(text), int(capacity) - 1)"//nl// &
+            "        do k = 1, n"//nl// &
+            "            message(k) = text(k:k)"//nl// &
+            "        end do"//nl// &
+            "        if (capacity > 0) message(n + 1) = c_null_char"//nl// &
+            "    end subroutine put_message"//nl//nl
+    end function put_message_text
 
     function describe_function(op, text) result(code)
         character(len=*), intent(in) :: op, text
