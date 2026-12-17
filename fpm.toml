@@ -5,7 +5,7 @@ author = "krystophny"
 license = "MIT"
 
 [dependencies]
-fortfront = { git = "https://github.com/lazy-fortran/fortfront.git", rev = "f8f369c0e3cb09a377136d11f68be7d84fd08bf0" }
+fortfront = { git = "https://github.com/lazy-fortran/fortfront.git", rev = "371b89aefe1436131f34c5e907577fd80e8e900f" }
 fortgen = { git = "https://github.com/lazy-fortran/fortgen.git", rev = "52ecd4ad9e1c1ebf82c3d4077c46e65428267118" }
 
 [build]

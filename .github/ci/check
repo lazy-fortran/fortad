@@ -1,0 +1,7 @@
+#!/bin/sh
+# HEAD^ is the base the change lands on, as in the workflow's default.
+set -eu
+fo build
+# gfortran does not make procedures recursive by default, so a recursive call
+# into one without the attribute is undefined unless the check traps it.
+exec fo test --since HEAD^ --flag "-fcheck=recursion"
