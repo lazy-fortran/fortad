@@ -48,6 +48,14 @@ $ gfortran -shared -fPIC -O2 tridiag.f90 poisson_op.f90 -o libpoisson.so
 
 The rule applies also when the routine is defined in the same file.
 
+Python loads the library into a process that already holds the system's GCC
+runtime. Code reachable from the operation must therefore not pass an
+internal procedure as an argument: GCC 14 and later compile that into a heap
+trampoline, which needs `libgcc_s` version `GCC_14.0.0`, and loading then
+fails with "version `GCC_14.0.0' not found" on systems with an older runtime.
+Pass a module procedure and its data explicitly. `nm -D` on the library shows
+no `__gcc_nested_func_ptr_created` when none is left.
+
 ## Use it
 
 ```python
