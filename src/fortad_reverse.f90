@@ -2757,6 +2757,17 @@ contains
                         primal, adjoint, primal%stmts(i)%call_args(k), ssa)
                     actual = emit_expr(adjoint, s%call_args(k))
                     calls(n_calls)%args(k) = trim(actual)
+                    ! A local the call writes has no assignment to declare it.
+                    di = primal%decl_index(trim(fad_base_name(actual)))
+                    if (di > 0 .and. adjoint%decl_index(trim(actual)) == 0) then
+                        if (primal%decls(di)%intent == FAD_INTENT_NONE .and. &
+                            .not. primal%decls(di)%is_parameter) then
+                            call copy_decl(d, primal%decls(di))
+                            d%name = trim(actual)
+                            d%is_result = .false.
+                            ignored = adjoint%add_decl(d)
+                        end if
+                    end if
                 end do
                 ignored = adjoint%add_stmt(s)
                 n_order = n_order + 1
