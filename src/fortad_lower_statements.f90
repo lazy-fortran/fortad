@@ -299,13 +299,15 @@ contains
             end if
             if (.not. status%ok) return
             ignored = proc%add_stmt(s)
-            ! fortfront hands some `else if` chains over as an `if` without a
-            ! body followed by the flattened remaining arms.
+            ! fortfront gives an empty THEN block no body, and it also splits an
+            ! `else if` outside a loop into such an `if` followed by the
+            ! remaining arms. The two cannot be told apart here.
             if (.not. allocated(n%then_body_indices)) then
                 status%ok = .false.
-                status%message = "unsupported 'else if' chain at line "// &
-                    itoa(node_line(arena, idx))// &
-                    "; rewrite as nested if/else"
+                status%message = "IF construct at line "// &
+                    itoa(node_line(arena, idx))//" has an empty THEN block "// &
+                    "or an unchained 'else if'; give the THEN block a "// &
+                    "statement or rewrite 'else if' as nested if/else"
                 return
             end if
             call lower_body(arena, n%then_body_indices, proc, status, &

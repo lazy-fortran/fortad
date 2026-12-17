@@ -193,6 +193,7 @@ contains
                 keep(i) = .false.
                 changed = .true.
             end do
+            call drop_empty_branches(p, keep, changed)
             if (.not. changed) exit
 
             n_out = 0
@@ -206,6 +207,52 @@ contains
             if (n_out == 0) exit
         end do
     end subroutine eliminate_dead_stores
+
+    subroutine drop_empty_branches(p, keep, changed)
+        !! Unmark an `if` whose arms keep no statement, and an empty `else`.
+        !!
+        !! Both are left behind when every store in an arm is dead. They are
+        !! visited last to first so that an emptied inner `if` empties its
+        !! enclosing arm in the same pass.
+        type(fad_proc_t), intent(in) :: p
+        logical, intent(inout) :: keep(:)
+        logical, intent(inout) :: changed
+        integer :: i, k, depth, else_at, end_at
+        logical :: then_empty, else_empty
+
+        do i = p%n_stmts, 1, -1
+            if (p%stmts(i)%kind /= FAD_IF .or. .not. keep(i)) cycle
+            else_at = 0
+            end_at = 0
+            depth = 0
+            do k = i, p%n_stmts
+                select case (p%stmts(k)%kind)
+                case (FAD_IF)
+                    depth = depth + 1
+                case (FAD_ELSE)
+                    if (depth == 1) else_at = k
+                case (FAD_END_IF)
+                    depth = depth - 1
+                    if (depth == 0) then
+                        end_at = k
+                        exit
+                    end if
+                end select
+            end do
+            if (end_at == 0) cycle
+            then_empty = .not. any(keep(i + 1:merge(else_at, end_at, &
+                else_at > 0) - 1))
+            else_empty = .true.
+            if (else_at > 0) else_empty = .not. any(keep(else_at + 1:end_at - 1))
+            if (then_empty .and. else_empty) then
+                keep(i:end_at) = .false.
+                changed = .true.
+            else if (else_at > 0 .and. else_empty .and. keep(else_at)) then
+                keep(else_at) = .false.
+                changed = .true.
+            end if
+        end do
+    end subroutine drop_empty_branches
 
     subroutine eliminate_dead_arrays(p)
         !! Remove local arrays that are written and never read.

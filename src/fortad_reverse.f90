@@ -220,6 +220,11 @@ module fortad_reverse
         character(len=256), allocatable :: component_snapshots(:)
         integer :: n_components = 0
         integer :: n = 0
+        !> Integer or logical output dummies that nothing reads except call
+        !> actuals, such as a status code. They keep their own name, so every
+        !> store, including one by a rule routine in the reverse sweep,
+        !> reaches the caller.
+        logical, allocatable :: pinned(:)
     end type ssa_map_t
 
 contains
@@ -245,8 +250,9 @@ contains
         type(allocation_record_t), allocatable :: allocations(:)
         integer, allocatable :: order_kind(:), order_index(:)
         integer :: n_rec, n_loops, n_branches, n_selects, n_calls
-        integer :: n_allocations, n_order
+        integer :: n_allocations, n_order, n_status
         logical :: complex_path, projection_path
+        type(fad_decl_t), allocatable :: status_decls(:)
 
         status%ok = .true.
         suffix = "_b"
@@ -317,6 +323,17 @@ contains
         end do
 
         call build_signature(primal, adjoint, spec, dependent, suffix, active)
+        ! The forward sweep declares every assignment target as a local.
+        ! A status output keeps its name, so its dummy declaration is put back.
+        allocate (status_decls(max(1, primal%n_decls)))
+        n_status = 0
+        do i = 1, primal%n_decls
+            if (.not. is_status_output(primal, i)) cycle
+            di = adjoint%decl_index(primal%decls(i)%name)
+            if (di == 0) cycle
+            n_status = n_status + 1
+            call copy_decl(status_decls(n_status), adjoint%decls(di))
+        end do
         call build_forward_sweep(primal, adjoint, ssa, lhs_names, rhs_exprs, &
             is_element, &
             n_rec, loops, n_loops, branches, n_branches, &
@@ -326,6 +343,9 @@ contains
             order_kind, order_index, n_order, active, suffix, &
             status)
         if (.not. status%ok) return
+        do i = 1, n_status
+            di = adjoint%add_decl(status_decls(i))
+        end do
         allocate (ssa%active_paths(size(active_paths)))
         ssa%active_paths = active_paths
         call build_reverse_sweep(primal, adjoint, ssa, lhs_names, rhs_exprs, &
@@ -378,6 +398,9 @@ contains
         n_out = 0
         last_out = 0
         do i = 1, primal%n_decls
+            ! An integer or logical output such as a status code has no
+            ! derivative, so it cannot be the dependent.
+            if (is_passive_type(primal%decls(i)%type_name)) cycle
             if (primal%decls(i)%intent == FAD_INTENT_OUT) then
                 n_out = n_out + 1
                 last_out = i
@@ -4666,6 +4689,8 @@ contains
             end do
             if (.not. needed) cycle
             call ssa_fresh(ssa, name, merged)
+            ! A status output has one name on every path.
+            if (merged == name) cycle
             call ssa_set(ssa, name, trim(frame%saved(ssa_slot(ssa, name))))
             call copy_decl(d, primal%decls(di))
             d%name = merged
@@ -4878,6 +4903,20 @@ contains
                 ignored = adjoint%add_stmt(s)
             end if
         end if
+        ! Every other output dummy of the generated routine, an inactive one
+        ! too, returns its final value.
+        do i = 1, primal%n_decls
+            if (primal%decls(i)%intent /= FAD_INTENT_OUT .and. &
+                primal%decls(i)%intent /= FAD_INTENT_INOUT) cycle
+            if (primal%decls(i)%name == dependent) cycle
+            if (.not. is_dummy(adjoint, primal%decls(i)%name)) cycle
+            call ssa_lookup(ssa, primal%decls(i)%name, final_name)
+            if (final_name == primal%decls(i)%name) cycle
+            s%kind = FAD_ASSIGN
+            s%target = primal%decls(i)%name
+            s%value = adjoint%add_expr(expr_var(final_name))
+            ignored = adjoint%add_stmt(s)
+        end do
 
         ! Zero every adjoint before anything accumulates into it.
         zero = adjoint%add_expr(expr_const("0.0"//adjoint%real_suffix))
@@ -7789,11 +7828,35 @@ contains
         ssa%component_targets = ""
         ssa%component_snapshots = ""
         ssa%n_components = 0
+        allocate (ssa%pinned(max(1, ssa%n)))
+        ssa%pinned = .false.
         do i = 1, primal%n_decls
             ssa%base(i) = primal%decls(i)%name
             ssa%current(i) = primal%decls(i)%name
+            ssa%pinned(i) = is_status_output(primal, i)
         end do
     end subroutine ssa_init
+
+    logical function is_status_output(primal, di) result(yes)
+        !! An integer or logical `intent(out)` or `intent(inout)` dummy that
+        !! only assignments and call actuals touch.
+        type(fad_proc_t), intent(in) :: primal
+        integer, intent(in) :: di
+        integer :: k
+
+        yes = .false.
+        associate (d => primal%decls(di))
+            if (d%intent /= FAD_INTENT_OUT .and. d%intent /= FAD_INTENT_INOUT) &
+                return
+            if (.not. is_passive_type(d%type_name)) return
+            if (.not. is_dummy(primal, d%name)) return
+            do k = 1, primal%n_stmts
+                if (primal%stmts(k)%kind == FAD_CALL_STMT) cycle
+                if (stmt_reads(primal, k, d%name)) return
+            end do
+        end associate
+        yes = .true.
+    end function is_status_output
 
     subroutine ssa_fresh(ssa, name, fresh)
         !! Allocate the next version of `name` and make it current.
@@ -7806,6 +7869,9 @@ contains
         fresh = name
         do i = 1, ssa%n
             if (trim(ssa%base(i)) /= name) cycle
+            if (allocated(ssa%pinned)) then
+                if (ssa%pinned(i)) return
+            end if
             ssa%version(i) = ssa%version(i) + 1
             write (buf, '(i0)') ssa%version(i)
             fresh = name//"_v"//trim(buf)

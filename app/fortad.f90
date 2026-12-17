@@ -16,6 +16,7 @@ program fortad_cli
     use fortad_ir, only: fad_proc_t, fad_base_name, FAD_ASSIGN, FAD_CALL_STMT, &
         FAD_INDEX, FAD_INTENT_OUT, FAD_VAR
     use fortad_lower, only: lower_source, lower_status_t
+    use fortad_reverse_loop, only: is_passive_type
     use fortad_op, only: fad_op
     use frontend_core, only: is_fixed_form_file, normalize_fixed_form_source_text
     implicit none
@@ -1505,6 +1506,11 @@ contains
 
         is_output = .false.
         written = .false.
+        ! An integer or logical output such as a status has no derivative.
+        i = primal%decl_index(trim(name))
+        if (i > 0) then
+            if (is_passive_type(primal%decls(i)%type_name)) return
+        end if
         do i = 1, primal%n_stmts
             select case (primal%stmts(i)%kind)
             case (FAD_ASSIGN)

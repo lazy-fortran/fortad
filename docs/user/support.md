@@ -45,6 +45,12 @@ stored per iteration when the loop also carries a nonlinear recurrence. A loop
 with stored outcomes or integer state runs serially, and any other loop gets
 the same OpenMP directive as without branches.
 
+Integer and logical arguments the procedure writes, such as a status code,
+are outputs of the generated VJP and keep their final value. One that is only
+assigned or passed to calls keeps its name throughout, so a rule routine that
+sets it in the reverse sweep sets the caller's variable. Without `--dep`, the
+dependent is the sole real `intent(out)` argument.
+
 ## Refused
 
 - vector reverse mode
@@ -60,8 +66,10 @@ the same OpenMP directive as without branches.
 - in reverse mode: calls inside loops, loops inside a branch inside a loop,
   branches outside the innermost loop of a nest, and stored branch outcomes in
   a nest whose inner bounds depend on an outer index
-- `else if` directly in a procedure body, which the parser does not yet hand
-  over as a chain, while `else if` inside a loop works
+- an `if` with an empty THEN block
+- `else if` directly in a procedure body, which the parser hands over broken.
+  The two-word form is refused, but the one-word `elseif` is not yet detected
+  and must be rewritten as nested if/else. Both forms work inside a loop.
 
 Registered statement rules may put impure calls into the generated code.
 
