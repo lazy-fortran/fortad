@@ -13,7 +13,7 @@ derivative.
 | --- | --- |
 | scalar JVP and VJP | expressions, intrinsics, branches, supported calls |
 | array JVP | whole arrays, subscripts, loops, several directions |
-| array VJP | reductions, element writes, nested loops, affine and taped nonlinear recurrences |
+| array VJP | reductions, element writes, nested loops, affine and taped nonlinear recurrences, branches in loop bodies |
 | `SPREAD` | JVP and dimension-wise reverse reduction |
 | derivative only | `--no-primal` in forward and reverse mode |
 | Hessian-vector product | one direction, forward over reverse |
@@ -35,6 +35,16 @@ derivative.
 Forward vector mode puts the direction index first: a seed for `x(n)` has
 shape `(n_directions, n)`.
 
+A branch in a reverse-mode loop takes the same arm in the reverse iteration.
+Its condition is evaluated again when it reads only the loop index, values
+recomputed in the iteration and values nothing overwrites later, such as
+`intent(in)` arrays. Otherwise the forward loop stores one outcome per
+iteration. Integer state carried across iterations, such as the entry counter
+of a sparse matrix assembly, is replayed from its value on loop entry, or
+stored per iteration when the loop also carries a nonlinear recurrence. A loop
+with stored outcomes or integer state runs serially, and any other loop gets
+the same OpenMP directive as without branches.
+
 ## Refused
 
 - vector reverse mode
@@ -47,6 +57,11 @@ shape `(n_directions, n)`.
   outside one fixed concrete path
 - generic resolution by type, kind or rank, and user-defined operators
 - active I/O, and opaque calls without a rule
+- in reverse mode: calls inside loops, loops inside a branch inside a loop,
+  branches outside the innermost loop of a nest, and stored branch outcomes in
+  a nest whose inner bounds depend on an outer index
+- `else if` directly in a procedure body, which the parser does not yet hand
+  over as a chain, while `else if` inside a loop works
 
 Registered statement rules may put impure calls into the generated code.
 

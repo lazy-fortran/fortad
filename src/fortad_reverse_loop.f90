@@ -28,13 +28,17 @@ module fortad_reverse_loop
     !! loop-carried dependence and is parallelisable**, which a taped adjoint of
     !! the same loop is not.
     !!
-    !! A loop that does not fit this shape - a nonlinear loop-carried
-    !! recurrence, for instance - is refused by name. That needs per-iteration
-    !! storage and belongs to the next milestone.
+    !! A nonlinear loop-carried recurrence is taped per iteration instead.
+    !!
+    !! A branch in the body is reversed by taking the same arm in the reverse
+    !! iteration. Its condition is evaluated again when everything it reads is
+    !! recomputed or unchanged there, and its outcome is taped otherwise.
+    !! Integer state carried across iterations, such as an entry counter, has
+    !! no adjoint and is replayed from its value on entry to the loop.
     use fortad_ir, only: fad_proc_t, fad_base_name, &
         FAD_ASSIGN, FAD_DO, FAD_END_DO, FAD_IF, FAD_ELSE, &
         FAD_END_IF, FAD_VAR, FAD_INDEX, FAD_BINOP, FAD_CONST, &
-        FAD_UNOP
+        FAD_UNOP, FAD_CALL_STMT
     implicit none
     private
 
@@ -42,7 +46,11 @@ module fortad_reverse_loop
     integer, parameter, public :: LOOP_NOT_A_LOOP = 1
     integer, parameter, public :: LOOP_UNSUPPORTED = 2
 
-    public :: loop_shape_t, analyse_loop, split_accumulation, target_base
+    integer, parameter :: EVENT_NONE = 0, EVENT_READ = 1, EVENT_DEFINED = 2, &
+        EVENT_PARTIAL = 3
+
+    public :: loop_shape_t, analyse_loop, split_accumulation, target_base, &
+        branch_bounds, stmt_reads, is_passive_type
 
     type :: loop_shape_t
         !! What `analyse_loop` found.
@@ -69,6 +77,13 @@ module fortad_reverse_loop
         !> Statement indices of every `do` in the nest, outermost first.
         integer :: header_stmt(8) = 0
         integer :: n_headers = 0
+        !> Integer or logical variables carried across iterations, such as an
+        !> entry counter. They have no adjoint, but the reverse sweep needs
+        !> their value at every statement that reads them.
+        character(len=64), allocatable :: passive(:)
+        integer :: n_passive = 0
+        !> Number of `if` constructs in the body.
+        integer :: n_branches = 0
     end type loop_shape_t
 
 contains
@@ -80,7 +95,7 @@ contains
         type(loop_shape_t), intent(out) :: shape
         logical, intent(in), optional :: active(:)
         character(len=:), allocatable :: target
-        integer :: i, depth
+        integer :: i, depth, if_depth, do_depth, max_do_depth, di, if_line
         logical :: is_accum
 
         shape%status = LOOP_NOT_A_LOOP
@@ -119,7 +134,7 @@ contains
             room = max(16, shape%last - shape%first)
             allocate (shape%accumulators(room), shape%temporaries(room))
             allocate (shape%elements(room), shape%carried(room), &
-                shape%linear(room))
+                shape%linear(room), shape%passive(room))
         end block
         shape%n_headers = 1
         shape%header_stmt(1) = first
@@ -133,11 +148,29 @@ contains
         shape%n_temporaries = 0
         shape%n_elements = 0
         shape%n_carried = 0
+        shape%passive = ""
+        shape%n_passive = 0
+        shape%n_branches = 0
+        if_depth = 0
+        if_line = 0
+        do_depth = 1
+        max_do_depth = 1
 
         do i = first + 1, shape%last - 1
             select case (p%stmts(i)%kind)
             case (FAD_ASSIGN)
                 target = p%stmts(i)%target
+                if (index(target, "(") == 0) then
+                    di = p%decl_index(target)
+                    if (di > 0) then
+                        if (is_passive_type(p%decls(di)%type_name) .and. &
+                            is_loop_carried(p, shape%first, shape%last, i, &
+                            target)) then
+                            call add_name(shape%passive, shape%n_passive, target)
+                            cycle
+                        end if
+                    end if
+                end if
                 if (index(target, "(") > 0) then
                     ! `c(i) = expr` writes a distinct element per iteration, so
                     ! the value is still there after the loop and the adjoint is
@@ -154,17 +187,14 @@ contains
                     call add_name(shape%elements, shape%n_elements, target)
                     cycle
                 end if
-                is_accum = is_linear_accumulation(p, shape%first, i, target)
+                ! A variable is an accumulator only when every write to it is
+                ! one. A single other write, in any arm of a branch, makes it
+                ! a recurrence.
+                is_accum = is_linear_accumulation(p, shape%first, i, target) &
+                    .and. .not. overwritten(p, shape, target)
                 if (is_accum) then
                     call add_name(shape%accumulators, shape%n_accumulators, target)
                 else
-                    if (is_known(shape%accumulators, shape%n_accumulators, target)) then
-                        shape%status = LOOP_UNSUPPORTED
-                        shape%message = "reverse mode: '"//target// &
-                            "' is both accumulated and overwritten in the "// &
-                            "same loop; that needs per-iteration storage"
-                        return
-                    end if
                     if (is_loop_carried(p, shape%first, shape%last, i, target)) then
                         ! Loop-carried: the reverse sweep needs this variable's
                         ! value at each iteration, and unlike a per-iteration
@@ -193,15 +223,52 @@ contains
                     return
                 end if
                 shape%header_stmt(shape%n_headers) = i
+                if (if_depth > 0) then
+                    shape%status = LOOP_UNSUPPORTED
+                    shape%message = "reverse mode: a loop inside the branch "// &
+                        "at line "//itoa(if_line)//" inside a loop is not "// &
+                        "supported"
+                    return
+                end if
+                do_depth = do_depth + 1
+                max_do_depth = max(max_do_depth, do_depth)
             case (FAD_END_DO)
+                do_depth = do_depth - 1
+            case (FAD_IF)
+                if_depth = if_depth + 1
+                if (if_depth == 1) if_line = p%stmts(i)%line
+                shape%n_branches = shape%n_branches + 1
+            case (FAD_END_IF)
+                if_depth = if_depth - 1
+            case (FAD_ELSE)
                 continue
-            case (FAD_IF, FAD_ELSE, FAD_END_IF)
+            case (FAD_CALL_STMT)
                 shape%status = LOOP_UNSUPPORTED
-                shape%message = "reverse mode: a branch inside a loop needs "// &
-                    "control-flow reversal, which is the next milestone"
+                shape%message = "reverse mode: the call to '"// &
+                    p%stmts(i)%target//"' at line "//itoa(p%stmts(i)%line)// &
+                    " lies inside a loop; structured calls inside loops are "// &
+                    "not supported"
+                return
+            case default
+                shape%status = LOOP_UNSUPPORTED
+                shape%message = "reverse mode: unsupported statement inside "// &
+                    "a loop (line "//itoa(p%stmts(i)%line)//")"
                 return
             end select
         end do
+
+        ! The reverse sweep replays a nest as one flat body inside its
+        ! innermost loop, so a branch must sit there too.
+        if (shape%n_branches > 0) then
+            if_line = outer_branch_line(p, shape)
+            if (max_do_depth /= shape%n_headers .or. if_line >= 0) then
+                shape%status = LOOP_UNSUPPORTED
+                shape%message = "reverse mode: the branch at line "// &
+                    itoa(max(if_line, 0))//" lies outside the innermost "// &
+                    "loop of its nest; not supported"
+                return
+            end if
+        end if
 
         ! A carried variable the whole body is linear in needs no tape: every
         ! partial with respect to it is built from loop-invariant values, so the
@@ -230,7 +297,7 @@ contains
         end if
 
         if (shape%n_accumulators == 0 .and. shape%n_elements == 0 .and. &
-            shape%n_carried == 0) then
+            shape%n_carried == 0 .and. shape%n_passive == 0) then
             shape%status = LOOP_UNSUPPORTED
             shape%message = "reverse mode: this loop accumulates nothing, "// &
                 "writes no array element, and carries nothing across "// &
@@ -454,28 +521,259 @@ contains
         !! silently use the wrong iteration's value. Found on the LSTM kernel
         !! from the Enzyme benchmark suite, where `hidden` has exactly this
         !! shape.
+        !!
+        !! Inside a branch a write is conditional: a variable assigned in only
+        !! one arm keeps the previous iteration's value whenever the other arm
+        !! runs, so a later read makes it carried. A variable assigned in both
+        !! arms is defined after the branch whichever arm ran.
         type(fad_proc_t), intent(in) :: p
         integer, intent(in) :: first, last, stmt
         character(len=*), intent(in) :: target
-        integer :: k
+        integer :: k, event
 
         associate (unused => stmt)
         end associate
-        yes = .true.
-        do k = first + 1, last - 1
+        call first_event(p, first + 1, last - 1, target, event, k)
+        select case (event)
+        case (EVENT_READ)
+            yes = .true.
+        case (EVENT_PARTIAL)
+            ! Defined in some iterations only: what survives the loop is the
+            ! last value any iteration wrote.
+            yes = .false.
+            do k = last + 1, p%n_stmts
+                if (stmt_reads(p, k, target)) then
+                    yes = .true.
+                    return
+                end if
+            end do
+        case default
+            yes = .false.
+        end select
+    end function is_loop_carried
+
+    recursive subroutine first_event(p, lo, hi, name, event, next)
+        !! The first thing statements `lo:hi` do to `name`.
+        !!
+        !! `EVENT_READ` when a read may see a value from before `lo`,
+        !! `EVENT_DEFINED` when every path writes it before any read,
+        !! `EVENT_PARTIAL` when some paths write it and none reads it first,
+        !! `EVENT_NONE` when no statement touches it. `next` is the statement
+        !! after the range or after the matching `end if`.
+        type(fad_proc_t), intent(in) :: p
+        integer, intent(in) :: lo, hi
+        character(len=*), intent(in) :: name
+        integer, intent(out) :: event, next
+        integer :: k, else_at, end_at, e_then, e_else, ignored
+
+        event = EVENT_NONE
+        k = lo
+        do while (k <= hi)
+            select case (p%stmts(k)%kind)
+            case (FAD_ASSIGN)
+                if (stmt_reads(p, k, name)) then
+                    event = EVENT_READ
+                    exit
+                end if
+                if (base_name(p%stmts(k)%target) == name .and. &
+                    index(p%stmts(k)%target, "(") == 0) then
+                    event = EVENT_DEFINED
+                    exit
+                end if
+                k = k + 1
+            case (FAD_IF)
+                if (stmt_reads(p, k, name)) then
+                    event = EVENT_READ
+                    exit
+                end if
+                call branch_bounds(p, k, else_at, end_at)
+                if (else_at > 0) then
+                    call first_event(p, k + 1, else_at - 1, name, e_then, ignored)
+                    call first_event(p, else_at + 1, end_at - 1, name, e_else, &
+                        ignored)
+                else
+                    call first_event(p, k + 1, end_at - 1, name, e_then, ignored)
+                    e_else = EVENT_NONE
+                end if
+                if (e_then == EVENT_READ .or. e_else == EVENT_READ) then
+                    event = EVENT_READ
+                    exit
+                end if
+                if (e_then == EVENT_DEFINED .and. e_else == EVENT_DEFINED) then
+                    event = EVENT_DEFINED
+                    exit
+                end if
+                if (e_then /= EVENT_NONE .or. e_else /= EVENT_NONE) then
+                    event = EVENT_PARTIAL
+                end if
+                k = end_at + 1
+            case default
+                k = k + 1
+            end select
+        end do
+        next = k
+    end subroutine first_event
+
+    subroutine branch_bounds(p, at, else_at, end_at)
+        !! The `else` and `end if` matching the `if` at statement `at`.
+        type(fad_proc_t), intent(in) :: p
+        integer, intent(in) :: at
+        integer, intent(out) :: else_at, end_at
+        integer :: k, depth
+
+        else_at = 0
+        end_at = at
+        depth = 0
+        do k = at, p%n_stmts
+            select case (p%stmts(k)%kind)
+            case (FAD_IF)
+                depth = depth + 1
+            case (FAD_ELSE)
+                if (depth == 1) else_at = k
+            case (FAD_END_IF)
+                depth = depth - 1
+                if (depth == 0) then
+                    end_at = k
+                    return
+                end if
+            end select
+        end do
+    end subroutine branch_bounds
+
+    logical function stmt_reads(p, k, name) result(yes)
+        !! Whether statement `k` reads `name`: in its value or condition, in
+        !! a subscript of its target, in loop bounds or in call arguments.
+        type(fad_proc_t), intent(in) :: p
+        integer, intent(in) :: k
+        character(len=*), intent(in) :: name
+        integer :: j, par
+
+        yes = .false.
+        associate (s => p%stmts(k))
+            select case (s%kind)
+            case (FAD_ASSIGN, FAD_IF)
+                yes = reads_name(p, s%value, name)
+                if (yes .or. s%kind == FAD_IF) return
+                if (.not. allocated(s%target)) return
+                par = index(s%target, "(")
+                if (par > 0) yes = mentions_name(s%target(par:), name)
+            case (FAD_DO)
+                yes = reads_name(p, s%lo, name) .or. reads_name(p, s%hi, name)
+                if (s%step > 0) yes = yes .or. reads_name(p, s%step, name)
+            case default
+                if (allocated(s%call_args)) then
+                    do j = 1, size(s%call_args)
+                        if (reads_name(p, s%call_args(j), name)) yes = .true.
+                    end do
+                end if
+                if (allocated(s%allocation_args)) then
+                    do j = 1, size(s%allocation_args)
+                        if (reads_name(p, s%allocation_args(j), name)) yes = .true.
+                    end do
+                end if
+            end select
+        end associate
+    end function stmt_reads
+
+    logical function mentions_name(text, name) result(yes)
+        !! Whether `name` occurs in `text` as a whole identifier.
+        character(len=*), intent(in) :: text, name
+        integer :: pos, from, after
+
+        yes = .false.
+        from = 1
+        do
+            pos = index(text(from:), name)
+            if (pos == 0) return
+            pos = from + pos - 1
+            after = pos + len(name)
+            if (.not. ident_char_at(text, pos - 1) .and. &
+                .not. ident_char_at(text, after)) then
+                if (pos == 1) then
+                    yes = .true.
+                    return
+                end if
+                if (text(pos - 1:pos - 1) /= "%") then
+                    yes = .true.
+                    return
+                end if
+            end if
+            from = pos + 1
+        end do
+    end function mentions_name
+
+    logical function ident_char_at(text, pos) result(yes)
+        character(len=*), intent(in) :: text
+        integer, intent(in) :: pos
+
+        yes = .false.
+        if (pos < 1 .or. pos > len(text)) return
+        yes = verify(text(pos:pos), &
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == 0
+    end function ident_char_at
+
+    logical function is_passive_type(type_name) result(yes)
+        !! Integer and logical values carry no derivative.
+        character(len=*), intent(in) :: type_name
+        character(len=:), allocatable :: t
+
+        t = adjustl(type_name)
+        yes = .false.
+        if (len(t) >= 7) yes = t(1:7) == "integer" .or. t(1:7) == "INTEGER" &
+            .or. t(1:7) == "logical" .or. t(1:7) == "LOGICAL"
+    end function is_passive_type
+
+    logical function overwritten(p, shape, name) result(yes)
+        !! Whether the loop body assigns `name` other than by a linear
+        !! accumulation.
+        type(fad_proc_t), intent(in) :: p
+        type(loop_shape_t), intent(in) :: shape
+        character(len=*), intent(in) :: name
+        integer :: k
+
+        yes = .false.
+        do k = shape%first + 1, shape%last - 1
             if (p%stmts(k)%kind /= FAD_ASSIGN) cycle
-            ! The right-hand side is evaluated before the assignment takes
-            ! effect, so a read in the statement that assigns the variable still
-            ! counts as happening first.
-            if (reads_name(p, p%stmts(k)%value, target)) return
-            if (.not. allocated(p%stmts(k)%target)) cycle
-            if (base_name(p%stmts(k)%target) == target) then
-                yes = .false.
+            if (p%stmts(k)%target /= name) cycle
+            if (.not. is_linear_accumulation(p, shape%first, k, name)) then
+                yes = .true.
                 return
             end if
         end do
-        yes = .false.
-    end function is_loop_carried
+    end function overwritten
+
+    integer function outer_branch_line(p, shape) result(line)
+        !! Source line of the first `if` outside the innermost loop of the
+        !! nest, or -1 when every `if` lies inside it.
+        type(fad_proc_t), intent(in) :: p
+        type(loop_shape_t), intent(in) :: shape
+        integer :: k, depth
+
+        line = -1
+        depth = 1
+        do k = shape%first + 1, shape%last - 1
+            select case (p%stmts(k)%kind)
+            case (FAD_DO)
+                depth = depth + 1
+            case (FAD_END_DO)
+                depth = depth - 1
+            case (FAD_IF)
+                if (depth /= shape%n_headers) then
+                    line = p%stmts(k)%line
+                    return
+                end if
+            end select
+        end do
+    end function outer_branch_line
+
+    function itoa(n) result(text)
+        integer, intent(in) :: n
+        character(len=:), allocatable :: text
+        character(len=16) :: buf
+
+        write (buf, '(i0)') n
+        text = trim(buf)
+    end function itoa
 
     function base_name(target) result(base)
         !! An assignment target without its subscript.

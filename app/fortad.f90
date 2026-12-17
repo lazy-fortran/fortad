@@ -1520,8 +1520,15 @@ contains
                 if (.not. written) then
                     if (allocated(primal%stmts(i)%call_args)) then
                         do j = 1, size(primal%stmts(i)%call_args)
-                            if (expression_mentions(primal, &
-                                primal%stmts(i)%call_args(j), name)) return
+                            if (.not. expression_mentions(primal, &
+                                primal%stmts(i)%call_args(j), name)) cycle
+                            ! An intent(out) actual of a rule-backed solve is
+                            ! written by the call, not read.
+                            if (intent_out_dummy(primal, name)) then
+                                written = .true.
+                                exit
+                            end if
+                            return
                         end do
                     end if
                 end if
@@ -1529,6 +1536,16 @@ contains
         end do
         is_output = written
     end function legacy_output_candidate
+
+    logical function intent_out_dummy(primal, name) result(yes)
+        type(fad_proc_t), intent(in) :: primal
+        character(len=*), intent(in) :: name
+        integer :: di
+
+        yes = .false.
+        di = primal%decl_index(trim(name))
+        if (di > 0) yes = primal%decls(di)%intent == FAD_INTENT_OUT
+    end function intent_out_dummy
 
     recursive logical function expression_mentions(primal, index, name) result(found)
         !! Return whether an IR expression mentions NAME as a variable.
