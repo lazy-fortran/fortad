@@ -22,7 +22,8 @@ def library(tmp_path_factory):
         pytest.skip("set FORTAD_CLI and have gfortran to build operations")
     work = tmp_path_factory.mktemp("ops")
     # The solver of poisson is a library; its rule gives the derivatives.
-    sources = [os.path.join(HERE, "tridiag.f90")]
+    # scaled is hand-written: an operation with a fixed input.
+    sources = [os.path.join(HERE, "tridiag.f90"), os.path.join(HERE, "scaled.f90")]
     for name, extra in OPS.items():
         out = work/f"{name}_op.f90"
         subprocess.run([cli, "op", os.path.join(HERE, f"{name}.f90"),

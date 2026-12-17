@@ -15,7 +15,7 @@ the inputs' ``grad``.
 """
 import warp as wp
 
-from ._op import contiguous
+from ._op import DERIVATIVE_UNAVAILABLE, DerivativeUnavailable, contiguous
 
 
 def _numpy(array, op, name):
@@ -44,6 +44,10 @@ def function(op, on_error="raise"):
         shaped = [v.reshape(()) if (not a.dims and v.size == 1) else v
                   for v, a in zip(views, op.inputs)]
         resolved = op.bind(shaped, ints)
+        for x, a in zip(inputs, op.inputs):
+            if a.name in op.fixed and x.requires_grad:
+                raise DerivativeUnavailable(f"{op.name}: {a.name} is a fixed input and "
+                                            "has no derivative", DERIVATIVE_UNAVAILABLE)
         requires = any(x.requires_grad for x in inputs)
         outputs = [wp.zeros(s if s else (1,), dtype=wp.float64, device="cpu",
                             requires_grad=requires)
@@ -58,10 +62,11 @@ def function(op, on_error="raise"):
                               for o, s in zip(outputs, op.output_shapes(resolved))]
                 adjoints = op.vjp(shaped, cotangents, resolved, on_error=on_error)
                 for x, adjoint in zip(inputs, adjoints):
-                    if x.requires_grad:
+                    if adjoint is not None and x.requires_grad:
                         grad = x.grad.numpy()
                         grad += adjoint.reshape(grad.shape)
-            tape.record_func(backward, [*inputs, *outputs])
+            # The tape records only arrays that carry a gradient.
+            tape.record_func(backward, [x for x in [*inputs, *outputs] if x.requires_grad])
         return outputs[0] if len(outputs) == 1 else tuple(outputs)
 
     call.__name__ = op.name

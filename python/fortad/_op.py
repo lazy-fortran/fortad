@@ -117,6 +117,7 @@ class Operation:
         self.version = "0"
         self.status = None
         self.ints, self.inputs, self.outputs = [], [], []
+        self.fixed = set()
         for line in lines[1:-1]:
             words = line.split(None, 3)
             if words[0] == "version":
@@ -125,9 +126,14 @@ class Operation:
                 self.ints.append(words[1])
             elif words[0] == "status":
                 self.status = words[1]
+            elif words[0] == "fixed":
+                self.fixed.add(words[1])
             elif words[0] in ("in", "out"):
                 arg = _Arg(words[0], words[1], words[3] if len(words) > 3 else "")
                 (self.inputs if words[0] == "in" else self.outputs).append(arg)
+        unknown = self.fixed - {a.name for a in self.inputs}
+        if unknown:
+            raise OperationError(f"{self.name}: fixed {sorted(unknown)} is not an input")
 
     def _entry(self, dll, kind, n_pointer_lists):
         function = getattr(dll, f"{self.name}_{kind}")
@@ -236,9 +242,19 @@ class Operation:
         return outputs[0] if len(outputs) == 1 else tuple(outputs)
 
     def jvp(self, inputs, tangents, ints=None, on_error="raise"):
-        """``(outputs, output_tangents)`` for input ``tangents``."""
+        """``(outputs, output_tangents)`` for input ``tangents``. The tangent
+        of a fixed input is None or zero."""
         inputs = [self._array(v, a.name) for v, a in zip(inputs, self.inputs)]
         ints = self.bind(inputs, ints)
+        tangents = list(tangents)
+        for k, (x, a) in enumerate(zip(inputs, self.inputs)):
+            if a.name not in self.fixed:
+                continue
+            if tangents[k] is not None and np.any(np.asarray(tangents[k]) != 0):
+                raise DerivativeUnavailable(f"{self.name}: {a.name} is a fixed input "
+                                            "and has no derivative",
+                                            DERIVATIVE_UNAVAILABLE)
+            tangents[k] = np.zeros_like(x)
         tangents = [self._array(t, a.name + " tangent") for t, a in zip(tangents, self.inputs)]
         for t, x, a in zip(tangents, inputs, self.inputs):
             if t.shape != x.shape:
@@ -250,7 +266,8 @@ class Operation:
         return outputs, output_tangents
 
     def vjp(self, inputs, cotangents, ints=None, on_error="raise"):
-        """Input cotangents, summed over outputs, for output ``cotangents``."""
+        """Input cotangents, summed over outputs, for output ``cotangents``,
+        and None for a fixed input."""
         inputs = [self._array(v, a.name) for v, a in zip(inputs, self.inputs)]
         ints = self.bind(inputs, ints)
         cotangents = [self._array(c, a.name + " cotangent")
@@ -263,4 +280,8 @@ class Operation:
         adjoints = [np.empty_like(x) for x in inputs]
         self._call(self._vjp, ints, inputs, cotangents, adjoints,
                    on_error=on_error, results=adjoints)
-        return adjoints
+        return [None if a.name in self.fixed else x for x, a in zip(adjoints, self.inputs)]
+
+    def differentiable(self):
+        """One flag per input: False for a fixed input."""
+        return [a.name not in self.fixed for a in self.inputs]

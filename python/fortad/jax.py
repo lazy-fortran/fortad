@@ -8,6 +8,7 @@ The operation runs on the host through ``jax.pure_callback``, also under
 ``jit``; ``vmap`` calls it once per batch element. Gradients come from the
 operation's VJP. Forward mode (``jax.jvp``, ``jacfwd``) is not available
 through a custom VJP. Arrays are float64, so ``jax_enable_x64`` must be on.
+A gradient with respect to a fixed input is a JAX error.
 """
 import functools
 
@@ -38,27 +39,40 @@ def function(op, on_error="raise"):
         def host_value(*inputs):
             return tuple(op.value(host(inputs, shapes), ints, on_error=on_error))
 
+        flags = op.differentiable()
+        diff_spec = tuple(s for s, d in zip(in_spec, flags) if d)
+
+        def merge(fixed, diff):
+            fixed, diff = iter(fixed), iter(diff)
+            return [next(diff) if d else next(fixed) for d in flags]
+
         def host_vjp(*args):
             inputs = host(args[:len(shapes)], shapes)
             cotangents = host(args[len(shapes):], out_shapes)
-            return tuple(op.vjp(inputs, cotangents, ints, on_error=on_error))
+            adjoints = op.vjp(inputs, cotangents, ints, on_error=on_error)
+            return tuple(a for a in adjoints if a is not None)
 
-        @jax.custom_vjp
-        def f(*inputs):
-            outputs = jax.pure_callback(host_value, out_spec, *inputs,
-                                        vmap_method="sequential")
-            return outputs[0] if single else outputs
+        # Fixed inputs are closed over, so JAX itself refuses a gradient
+        # with respect to them instead of receiving a zero.
+        def make(*fixed):
+            @jax.custom_vjp
+            def f(*diff):
+                outputs = jax.pure_callback(host_value, out_spec, *merge(fixed, diff),
+                                            vmap_method="sequential")
+                return outputs[0] if single else outputs
 
-        def forward(*inputs):
-            return f(*inputs), inputs
+            def forward(*diff):
+                return f(*diff), diff
 
-        def backward(inputs, cotangent):
-            cotangents = (cotangent,) if single else tuple(cotangent)
-            return tuple(jax.pure_callback(host_vjp, in_spec, *inputs, *cotangents,
-                                           vmap_method="sequential"))
+            def backward(diff, cotangent):
+                cotangents = (cotangent,) if single else tuple(cotangent)
+                return tuple(jax.pure_callback(host_vjp, diff_spec, *merge(fixed, diff),
+                                               *cotangents, vmap_method="sequential"))
 
-        f.defvjp(forward, backward)
-        return f
+            f.defvjp(forward, backward)
+            return f
+
+        return make
 
     def call(*inputs, **ints):
         if not jax.config.jax_enable_x64:
@@ -67,7 +81,10 @@ def function(op, on_error="raise"):
         inputs = [jnp.asarray(x, dtype=jnp.float64) for x in inputs]
         shapes = tuple(tuple(jnp.shape(x)) for x in inputs)
         resolved = op.bind([np.empty(s) for s in shapes], ints)
-        return bound(tuple(sorted(resolved.items())), shapes)(*inputs)
+        flags = op.differentiable()
+        make = bound(tuple(sorted(resolved.items())), shapes)
+        f = make(*(x for x, d in zip(inputs, flags) if not d))
+        return f(*(x for x, d in zip(inputs, flags) if d))
 
     call.__name__ = op.name
     call.__doc__ = f"{op!r} for JAX."

@@ -10,6 +10,8 @@ Gradients come from the operation's VJP.
 """
 import torch
 
+from ._op import DERIVATIVE_UNAVAILABLE, DerivativeUnavailable
+
 
 def _numpy(tensor, op, name):
     if not isinstance(tensor, torch.Tensor):
@@ -20,6 +22,13 @@ def _numpy(tensor, op, name):
     if tensor.dtype != torch.float64:
         raise TypeError(f"{op.name}: {name} must be float64, got {tensor.dtype}")
     return tensor.detach().numpy()
+
+
+def _refuse_fixed(op, inputs):
+    for x, a in zip(inputs, op.inputs):
+        if a.name in op.fixed and x.requires_grad:
+            raise DerivativeUnavailable(f"{op.name}: {a.name} is a fixed input and has "
+                                        "no derivative", DERIVATIVE_UNAVAILABLE)
 
 
 class _Apply(torch.autograd.Function):
@@ -39,7 +48,8 @@ class _Apply(torch.autograd.Function):
         arrays = [_numpy(c.contiguous(), op, a.name + " cotangent")
                   for c, a in zip(cotangents, op.outputs)]
         adjoints = op.vjp(inputs, arrays, ints, on_error=ctx.on_error)
-        return (None, None, None, *(torch.from_numpy(a) for a in adjoints))
+        return (None, None, None,
+                *(None if a is None else torch.from_numpy(a) for a in adjoints))
 
 
 def function(op, on_error="raise"):
@@ -51,6 +61,7 @@ def function(op, on_error="raise"):
             raise TypeError(f"{op.name} takes {len(op.inputs)} inputs, got {len(inputs)}")
         resolved = op.bind([_numpy(x, op, a.name) for x, a in zip(inputs, op.inputs)],
                            ints)
+        _refuse_fixed(op, inputs)
         return _Apply.apply(op, resolved, on_error, *inputs)
 
     call.__name__ = op.name
