@@ -46,8 +46,7 @@ $ fortad op poisson.f90 --output poisson_op.f90 --call-rule \
 $ gfortran -shared -fPIC -O2 tridiag.f90 poisson_op.f90 -o libpoisson.so
 ```
 
-The routine must live in another file, see
-[issue 44](https://github.com/lazy-fortran/fortad/issues/44).
+The rule applies also when the routine is defined in the same file.
 
 ## Use it
 
