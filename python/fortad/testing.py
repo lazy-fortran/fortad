@@ -6,7 +6,8 @@
 It checks, with random directions, that the JVP matches central finite
 differences of the value, that the adjoint identity
 <w, J v> = <J^T w, v> holds, and that no call modifies its arguments.
-Fixed inputs keep their value: their tangent is zero.
+Fixed inputs keep their value: their tangent is zero. Fixed outputs get a
+zero cotangent and are left out of the finite-difference check.
 """
 import numpy as np
 
@@ -20,7 +21,8 @@ def check_operation(op, inputs, ints=None, *, step=1e-6, fd_rtol=1e-6,
     tangents = [rng.standard_normal(x.shape) if d else np.zeros(x.shape)
                 for x, d in zip(inputs, op.differentiable())]
     outputs, output_tangents = op.jvp(inputs, tangents, ints)
-    cotangents = [rng.standard_normal(o.shape) for o in outputs]
+    cotangents = [rng.standard_normal(o.shape) if d else np.zeros(o.shape)
+                  for o, d in zip(outputs, op.differentiable_outputs())]
     cotangents_saved = [c.copy() for c in cotangents]
     adjoints = op.vjp(inputs, cotangents, ints)
 
@@ -45,6 +47,8 @@ def check_operation(op, inputs, ints=None, *, step=1e-6, fd_rtol=1e-6,
     minus = op.value([x - h*t for x, t in zip(inputs, tangents)], ints)
     fd_error = 0.0
     for p, m, t, a in zip(plus, minus, output_tangents, op.outputs):
+        if a.name in op.fixed_outputs:
+            continue
         fd = (p - m)/(2*h)
         error = float(np.max(np.abs(fd - t))/max(1.0, float(np.max(np.abs(t)))))
         fd_error = max(fd_error, error)

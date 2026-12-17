@@ -316,3 +316,52 @@ def test_fixed_input_frameworks(library):
     np.testing.assert_allclose(x.grad.numpy(), want, rtol=RTOL)
     with pytest.raises(DerivativeUnavailable):
         h(wp.array(c0, dtype=wp.float64, device="cpu", requires_grad=True), x)
+
+
+def test_fixed_output(library):
+    estimated = library.op("estimated")
+    assert estimated.fixed_outputs == {"e"}
+    assert estimated.differentiable_outputs() == [True, False]
+    x = np.linspace(0.5, 1.5, 5)
+    errors = check_operation(estimated, [x])
+    assert errors["adjoint"] < 1e-12 and errors["finite_difference"] < 1e-6
+    (y, e), (dy, de) = estimated.jvp((x,), (np.ones(5),))
+    np.testing.assert_allclose(dy, 2*x, rtol=RTOL)
+    assert de == 0
+    (xb,) = estimated.vjp((x,), (np.ones(5), np.zeros(())))
+    np.testing.assert_allclose(xb, 2*x, rtol=RTOL)
+    with pytest.raises(DerivativeUnavailable, match="fixed output"):
+        estimated.vjp((x,), (np.ones(5), np.ones(())))
+
+
+def test_fixed_output_frameworks(library):
+    x0 = np.linspace(0.5, 1.5, 5)
+    want = 2*x0
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+    import fortad.jax
+    f = fortad.jax.function(library.op("estimated"))
+
+    def loss(x):
+        y, e = f(x)
+        return y.sum() + e
+
+    np.testing.assert_allclose(jax.jit(jax.grad(loss))(x0), want, rtol=RTOL)
+    torch = pytest.importorskip("torch")
+    import fortad.torch
+    g = fortad.torch.function(library.op("estimated"))
+    x = torch.tensor(x0, requires_grad=True)
+    y, e = g(x)
+    assert y.requires_grad and not e.requires_grad
+    (y.sum() + e).backward()
+    np.testing.assert_allclose(x.grad.numpy(), want, rtol=RTOL)
+    wp = pytest.importorskip("warp")
+    wp.config.quiet = True
+    import fortad.warp
+    h = fortad.warp.function(library.op("estimated"))
+    x = wp.array(x0, dtype=wp.float64, device="cpu", requires_grad=True)
+    with wp.Tape() as tape:
+        y, e = h(x)
+    assert y.requires_grad and not e.requires_grad
+    tape.backward(grads={y: wp.array(np.ones(5), dtype=wp.float64, device="cpu")})
+    np.testing.assert_allclose(x.grad.numpy(), want, rtol=RTOL)

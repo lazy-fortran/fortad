@@ -118,6 +118,8 @@ class Operation:
         self.status = None
         self.ints, self.inputs, self.outputs = [], [], []
         self.fixed = set()
+        self.fixed_outputs = set()
+        fixed = set()
         for line in lines[1:-1]:
             words = line.split(None, 3)
             if words[0] == "version":
@@ -127,13 +129,16 @@ class Operation:
             elif words[0] == "status":
                 self.status = words[1]
             elif words[0] == "fixed":
-                self.fixed.add(words[1])
+                fixed.add(words[1])
             elif words[0] in ("in", "out"):
                 arg = _Arg(words[0], words[1], words[3] if len(words) > 3 else "")
                 (self.inputs if words[0] == "in" else self.outputs).append(arg)
-        unknown = self.fixed - {a.name for a in self.inputs}
+        self.fixed = fixed & {a.name for a in self.inputs}
+        self.fixed_outputs = fixed & {a.name for a in self.outputs}
+        unknown = fixed - self.fixed - self.fixed_outputs
         if unknown:
-            raise OperationError(f"{self.name}: fixed {sorted(unknown)} is not an input")
+            raise OperationError(f"{self.name}: fixed {sorted(unknown)} is neither "
+                                 "an input nor an output")
 
     def _entry(self, dll, kind, n_pointer_lists):
         function = getattr(dll, f"{self.name}_{kind}")
@@ -263,6 +268,10 @@ class Operation:
         output_tangents = self._outputs(ints)
         self._call(self._jvp, ints, inputs, tangents, outputs, output_tangents,
                    on_error=on_error, results=[*outputs, *output_tangents])
+        # The operation need not write the tangent of a fixed output.
+        for t, a in zip(output_tangents, self.outputs):
+            if a.name in self.fixed_outputs:
+                t[...] = 0
         return outputs, output_tangents
 
     def vjp(self, inputs, cotangents, ints=None, on_error="raise"):
@@ -274,9 +283,16 @@ class Operation:
                       for c, a in zip(cotangents, self.outputs)]
         if len(cotangents) != len(self.outputs):
             raise TypeError(f"{self.name}: one cotangent per output")
-        for c, s, a in zip(cotangents, self.output_shapes(ints), self.outputs):
+        for k, (c, s, a) in enumerate(zip(cotangents, self.output_shapes(ints),
+                                          self.outputs)):
             if c.shape != s:
                 raise ValueError(f"{self.name}: cotangent of {a.name} needs shape {s}")
+            if a.name in self.fixed_outputs:
+                if np.any(c != 0):
+                    raise DerivativeUnavailable(f"{self.name}: {a.name} is a fixed output "
+                                                "and has no derivative",
+                                                DERIVATIVE_UNAVAILABLE)
+                cotangents[k] = np.zeros_like(c)
         adjoints = [np.empty_like(x) for x in inputs]
         self._call(self._vjp, ints, inputs, cotangents, adjoints,
                    on_error=on_error, results=adjoints)
@@ -285,3 +301,8 @@ class Operation:
     def differentiable(self):
         """One flag per input: False for a fixed input."""
         return [a.name not in self.fixed for a in self.inputs]
+
+    def differentiable_outputs(self):
+        """One flag per output: False for a fixed output, such as an error
+        estimate."""
+        return [a.name not in self.fixed_outputs for a in self.outputs]

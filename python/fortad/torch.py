@@ -6,7 +6,8 @@
 
 Inputs are float64 CPU tensors. Other dtypes or devices are refused rather
 than converted, because a conversion would copy behind the caller's back.
-Gradients come from the operation's VJP.
+Gradients come from the operation's VJP. A fixed output, such as an error
+estimate, is marked non-differentiable.
 """
 import torch
 
@@ -39,6 +40,8 @@ class _Apply(torch.autograd.Function):
         ctx.op, ctx.ints, ctx.on_error = op, ints, on_error
         ctx.save_for_backward(*inputs)
         result = tuple(torch.from_numpy(o) for o in outputs)
+        ctx.mark_non_differentiable(*(r for r, d in zip(result, op.differentiable_outputs())
+                                      if not d))
         return result[0] if len(result) == 1 else result
 
     @staticmethod

@@ -178,3 +178,10 @@ A hand-written operation marks an input without derivative with
 `fixed <name>` after its `in` line. Its tangent and cotangent slots stay in
 the argument lists: the JVP returns code 4 when the tangent is nonzero, and
 the VJP writes zeros into the cotangent slot, which fortad never returns.
+
+An output without derivative, such as an error estimate, is marked the same
+way after its `out` line. Its slots also stay: the JVP need not write the
+output tangent, which the bindings set to zero, and a nonzero output
+cotangent raises `DerivativeUnavailable` before the VJP runs. JAX returns
+the output under `stop_gradient`, PyTorch marks it non-differentiable, and
+Warp creates it without a gradient.
