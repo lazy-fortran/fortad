@@ -2531,7 +2531,18 @@ contains
             ! A dependent passed as an `intent(out)` dummy is the primal value.
             ! Gradient-only callers do not want it back.
             if (.not. spec%with_primal .and. &
-                trim(primal%params(i)) == dependent) cycle
+                trim(primal%params(i)) == dependent) then
+                ! Dropped from the signature, but a rule call may still write
+                ! it for its adjoint, and an undeclared name does not compile.
+                di = primal%decl_index(trim(primal%params(i)))
+                if (di > 0) then
+                    call copy_decl(d, primal%decls(di))
+                    d%intent = FAD_INTENT_NONE
+                    d%is_optional = .false.
+                    ignored = adjoint%add_decl(d)
+                end if
+                cycle
+            end if
             n = n + 1
             names(n) = trim(primal%params(i))
             di = primal%decl_index(trim(primal%params(i)))
