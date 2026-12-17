@@ -21,7 +21,9 @@ module fortad_registry
     public :: fad_add_rule, fad_clear_rules, registry_has, registry_n_args, &
               registry_partial
     public :: fad_add_call_rule, call_rule_has, call_rule_lines, &
-              call_rule_substitute, MAX_RULE_LINES
+              call_rule_substitute, MAX_RULE_LINES, call_rule_n_args, &
+              call_rule_has_intents, call_rule_intent, parse_intents, &
+              call_rule_reads_arg
 
     integer, parameter :: MAX_RULES = 256
     integer, parameter :: MAX_ARGS = 8
@@ -35,6 +37,9 @@ module fortad_registry
     end type rule_t
 
     integer, parameter :: MAX_RULE_LINES = 8
+    !> Actual arguments of a call rule. A sparse solve with a status already
+    !> takes eight.
+    integer, parameter :: MAX_CALL_ARGS = 16
 
     type :: call_rule_t
         !! A rule for a subroutine call, given as Fortran statement templates.
@@ -46,6 +51,9 @@ module fortad_registry
         !! could do would find the better form on its own.
         character(len=NAME_LEN) :: name = ""
         integer :: n_args = 0
+        !> `in`, `out` or `inout` per actual argument, like the dummies of an
+        !> interface. Blank for a rule registered with a count only.
+        character(len=5) :: intents(MAX_CALL_ARGS) = ""
         integer :: n_tangent = 0, n_adjoint = 0
         character(len=EXPR_LEN) :: tangent(MAX_RULE_LINES) = ""
         character(len=EXPR_LEN) :: adjoint(MAX_RULE_LINES) = ""
@@ -104,7 +112,7 @@ contains
         end do
     end subroutine fad_add_rule
 
-    subroutine fad_add_call_rule(name, n_args, tangent, adjoint, stat)
+    subroutine fad_add_call_rule(name, n_args, tangent, adjoint, stat, intents)
         !! Register statement templates for a subroutine call.
         !!
         !! Templates are Fortran statements over three placeholder families:
@@ -119,16 +127,48 @@ contains
         !!
         !! fortad substitutes text and emits it. It does not parse, check, or
         !! simplify these templates: correctness here is the registrant's.
+        !!
+        !! `intents`, such as `"in,in,out,inout"`, gives one intent per actual
+        !! argument and replaces the count. A call inside a loop needs it.
+        !! Then fortad zeroes the adjoint `$kb` of an `out` argument after the
+        !! adjoint statements, and an `inout` adjoint receives the adjoint of
+        !! the output and must leave that of the input in the same variable.
+        !!
+        !! `stat` is 1 for too many template lines, 2 for a full registry, 3
+        !! for an intent list that is malformed or disagrees with `n_args`,
+        !! and 4 when neither is given.
         character(len=*), intent(in) :: name
-        integer, intent(in) :: n_args
+        integer, intent(in), optional :: n_args
         character(len=*), intent(in) :: tangent(:)
         character(len=*), intent(in) :: adjoint(:)
         integer, intent(out), optional :: stat
-        integer :: i, slot
+        character(len=*), intent(in), optional :: intents
+        character(len=5) :: parsed(MAX_CALL_ARGS)
+        integer :: i, slot, count
+        logical :: ok
 
         if (present(stat)) stat = 0
         if (size(tangent) > MAX_RULE_LINES .or. size(adjoint) > MAX_RULE_LINES) then
             if (present(stat)) stat = 1
+            return
+        end if
+        parsed = ""
+        if (present(intents)) then
+            call parse_intents(intents, parsed, count, ok)
+            if (.not. ok) then
+                if (present(stat)) stat = 3
+                return
+            end if
+            if (present(n_args)) then
+                if (n_args /= count) then
+                    if (present(stat)) stat = 3
+                    return
+                end if
+            end if
+        else if (present(n_args)) then
+            count = n_args
+        else
+            if (present(stat)) stat = 4
             return
         end if
 
@@ -143,7 +183,8 @@ contains
         end if
 
         call_rules(slot)%name = lower(trim(name))
-        call_rules(slot)%n_args = n_args
+        call_rules(slot)%n_args = count
+        call_rules(slot)%intents = parsed
         call_rules(slot)%n_tangent = size(tangent)
         call_rules(slot)%n_adjoint = size(adjoint)
         call_rules(slot)%tangent = ""
@@ -200,12 +241,108 @@ contains
 
         ! Highest index first so `$1` never matches the start of `$10`, and the
         ! two-character forms before the bare one for the same reason.
-        do i = min(size(args), MAX_ARGS), 1, -1
+        do i = min(size(args), MAX_CALL_ARGS), 1, -1
             text = replace_all(text, "$"//itoa(i)//"d", trim(tangents(i)))
             text = replace_all(text, "$"//itoa(i)//"b", trim(adjoints(i)))
             text = replace_all(text, "$"//itoa(i), trim(args(i)))
         end do
     end function call_rule_substitute
+
+    subroutine parse_intents(text, intents, count, ok)
+        !! Split `in,out,inout` into one intent per argument.
+        character(len=*), intent(in) :: text
+        character(len=5), intent(out) :: intents(:)
+        integer, intent(out) :: count
+        logical, intent(out) :: ok
+        character(len=:), allocatable :: item
+        integer :: from, at
+
+        intents = ""
+        count = 0
+        ok = .false.
+        from = 1
+        do
+            at = index(text(from:), ",")
+            if (at == 0) then
+                item = lower(trim(adjustl(text(from:))))
+            else
+                item = lower(trim(adjustl(text(from:from + at - 2))))
+            end if
+            if (item /= "in" .and. item /= "out" .and. item /= "inout") return
+            if (count >= size(intents)) return
+            count = count + 1
+            intents(count) = item
+            if (at == 0) exit
+            from = from + at
+        end do
+        ok = .true.
+    end subroutine parse_intents
+
+    integer function call_rule_n_args(name) result(n)
+        !! Number of actual arguments a call rule expects, or 0.
+        character(len=*), intent(in) :: name
+        integer :: slot
+
+        n = 0
+        slot = find_call(name)
+        if (slot > 0) n = call_rules(slot)%n_args
+    end function call_rule_n_args
+
+    logical function call_rule_has_intents(name) result(yes)
+        !! Whether the call rule for `name` states an intent per argument.
+        character(len=*), intent(in) :: name
+        integer :: slot
+
+        yes = .false.
+        slot = find_call(name)
+        if (slot == 0) return
+        yes = len_trim(call_rules(slot)%intents(1)) > 0
+    end function call_rule_has_intents
+
+    function call_rule_intent(name, k) result(intent)
+        !! `in`, `out`, `inout`, or blank without an intent list.
+        character(len=*), intent(in) :: name
+        integer, intent(in) :: k
+        character(len=:), allocatable :: intent
+        integer :: slot
+
+        intent = ""
+        slot = find_call(name)
+        if (slot == 0 .or. k < 1 .or. k > MAX_CALL_ARGS) return
+        intent = trim(call_rules(slot)%intents(k))
+    end function call_rule_intent
+
+    logical function call_rule_reads_arg(name, k) result(yes)
+        !! Whether the adjoint statements read the value of actual `k`, as
+        !! `$k` without a `d` or `b` suffix.
+        character(len=*), intent(in) :: name
+        integer, intent(in) :: k
+        character(len=:), allocatable :: line, key
+        integer :: slot, i, pos, from, after
+
+        yes = .false.
+        slot = find_call(name)
+        if (slot == 0) return
+        key = "$"//itoa(k)
+        do i = 1, call_rules(slot)%n_adjoint
+            line = trim(call_rules(slot)%adjoint(i))
+            from = 1
+            do
+                pos = index(line(from:), key)
+                if (pos == 0) exit
+                after = from + pos - 1 + len(key)
+                if (after > len(line)) then
+                    yes = .true.
+                    return
+                end if
+                if (index("0123456789db", line(after:after)) == 0) then
+                    yes = .true.
+                    return
+                end if
+                from = after
+            end do
+        end do
+    end function call_rule_reads_arg
 
     integer function find_call(name) result(slot)
         !! Index of the statement rule for `name`, or 0.

@@ -56,13 +56,37 @@ concurrently with one.
 call fad_clear_rules()
 ! scalar partials over the arguments $1, $2, ...
 call fad_add_rule("eos_pressure", ["deos_drho($1, $2)", "deos_dtemp($1, $2)"], stat)
-! statement templates for a subroutine call
-call fad_add_call_rule("solve", 3, tangent, adjoint, stat)
+! statement templates for a subroutine call, one intent per argument
+call fad_add_call_rule("solve", tangent=tangent, adjoint=adjoint, &
+    intents="in,in,in,in,in,in,out,inout", stat=stat)
 ```
 
 In statement templates `$k` is the k-th actual argument, `$kd` its tangent and
 `$kb` its adjoint. fortad substitutes the text without checking it, so a rule
-needs its own derivative test. `fad_register_blas_lapack_rules` adds an
+needs its own derivative test.
+
+`intents` gives `in`, `out` or `inout` per actual argument, as the dummies of
+the routine's interface do. The older form passes only the argument count,
+`fad_add_call_rule("solve", 8, tangent, adjoint, stat)`, and is refused for a
+call inside a loop. With intents, the adjoint statements follow this contract:
+
+| Intent | `$kb` before the adjoint statements | `$kb` after them |
+| --- | --- | --- |
+| `in` | adjoint of the input so far | the rule has added its part |
+| `out` | adjoint of the output | fortad sets it to zero |
+| `inout` | adjoint of the output | the rule leaves the adjoint of the input |
+
+`$k` in an adjoint statement is the value of the actual after the call.
+Integer arguments carry no adjoint, and an integer `out` or `inout` actual
+such as a status is passed through unchanged, so a rule routine that sets it
+on failure sets the caller's variable. When the source shows the routine, as
+a module procedure, fortad refuses intents that differ from its dummies.
+
+Inside a loop, the reverse sweep does not run the call again. Per iteration
+it stores what the call overwrites, on entry to the iteration and after the
+call, and each actual whose value the adjoint statements read and the loop
+also writes. Each store costs the trip count times the size of the variable.
+Such a loop runs its reverse iterations backwards and serially. `fad_register_blas_lapack_rules` adds an
 opt-in rule for LAPACK `dgesv` that reuses the LU factorization. The caller
 then links BLAS and LAPACK.
 

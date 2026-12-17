@@ -12,7 +12,8 @@ module fortad
     !!
     !! Nothing else is required: no annotations in the primal, no plugin, no
     !! build-system change. The returned text is standard Fortran.
-    use fortad_ir, only: fad_proc_t
+    use fortad_ir, only: fad_proc_t, FAD_CALL_STMT, FAD_INTENT_IN, &
+        FAD_INTENT_OUT, FAD_INTENT_INOUT
     use fortad_directive, only: drop_directives
     use fortad_lower, only: lower_source, lower_status_t
     use fortad_forward, only: differentiate_forward, forward_spec_t, &
@@ -26,7 +27,8 @@ module fortad
         eliminate_dead_arrays, eliminate_dead_loops
     use fortad_opt, only: optimise
     use fortad_registry, only: fad_add_rule, fad_add_call_rule, &
-        fad_clear_rules
+        fad_clear_rules, call_rule_has_intents, call_rule_n_args, &
+        call_rule_intent
     use fortad_linalg_rules, only: fad_register_blas_lapack_rules
     use fortad_sparse, only: sparsity_t, colour_columns, seed_matrix, &
         recover_entries, star_colour_columns, &
@@ -187,6 +189,8 @@ contains
             res%message = lstat%message
             return
         end if
+        call check_rule_interfaces(source, primal, res)
+        if (allocated(res%message)) return
 
         width = 1
         do i = 1, size(independents)
@@ -276,6 +280,8 @@ contains
             res%message = lstat%message
             return
         end if
+        call check_rule_interfaces(source, primal, res)
+        if (allocated(res%message)) return
         call drop_directives(primal)
 
         width = 1
@@ -420,6 +426,8 @@ contains
             res%message = lstat%message
             return
         end if
+        call check_rule_interfaces(source, primal, res)
+        if (allocated(res%message)) return
         call drop_directives(primal)
 
         width = 1
@@ -450,6 +458,93 @@ contains
             res%code = generated
         end if
     end function fad_taylor
+
+    subroutine check_rule_interfaces(source, primal, res)
+        !! Refuse a call rule whose intents disagree with an interface of the
+        !! callee that the source shows, an interface block or a procedure.
+        character(len=*), intent(in) :: source
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_result_t), intent(inout) :: res
+        type(fad_proc_t) :: callee
+        type(lower_status_t) :: lstat
+        character(len=:), allocatable :: name, stated, declared
+        character(len=64) :: seen(64)
+        integer :: i, k, di, n_seen
+
+        n_seen = 0
+        do i = 1, primal%n_stmts
+            if (primal%stmts(i)%kind /= FAD_CALL_STMT) cycle
+            name = primal%stmts(i)%target
+            if (.not. call_rule_has_intents(name)) cycle
+            if (any(seen(1:n_seen) == name)) cycle
+            if (n_seen < size(seen)) then
+                n_seen = n_seen + 1
+                seen(n_seen) = name
+            end if
+            call lower_source(source, callee, lstat, name)
+            if (.not. lstat%ok) cycle
+            if (.not. allocated(callee%name)) cycle
+            if (to_lower(callee%name) /= to_lower(name)) cycle
+            if (.not. allocated(callee%params)) cycle
+            if (size(callee%params) /= call_rule_n_args(name)) then
+                call refuse("the call rule for '"//name//"' states "// &
+                    itoa(call_rule_n_args(name))//" intents, and its interface "// &
+                    "has "//itoa(size(callee%params))//" arguments")
+                return
+            end if
+            do k = 1, size(callee%params)
+                di = callee%decl_index(trim(callee%params(k)))
+                if (di == 0) cycle
+                select case (callee%decls(di)%intent)
+                case (FAD_INTENT_IN)
+                    declared = "in"
+                case (FAD_INTENT_OUT)
+                    declared = "out"
+                case (FAD_INTENT_INOUT)
+                    declared = "inout"
+                case default
+                    cycle
+                end select
+                stated = call_rule_intent(name, k)
+                if (stated == declared) cycle
+                call refuse("the call rule for '"//name//"' gives argument "// &
+                    itoa(k)//" ("//trim(callee%params(k))//") intent "//stated// &
+                    ", and its interface declares intent("//declared//")")
+                return
+            end do
+        end do
+
+    contains
+
+        subroutine refuse(message)
+            character(len=*), intent(in) :: message
+
+            res%ok = .false.
+            res%message = message
+        end subroutine refuse
+
+        pure function to_lower(text) result(out)
+            character(len=*), intent(in) :: text
+            character(len=len(text)) :: out
+            integer :: j
+
+            out = text
+            do j = 1, len(text)
+                if (text(j:j) >= "A" .and. text(j:j) <= "Z") &
+                    out(j:j) = achar(iachar(text(j:j)) + 32)
+            end do
+        end function to_lower
+
+        function itoa(n) result(text)
+            integer, intent(in) :: n
+            character(len=:), allocatable :: text
+            character(len=16) :: buf
+
+            write (buf, '(i0)') n
+            text = trim(buf)
+        end function itoa
+
+    end subroutine check_rule_interfaces
 
     function fad_roundtrip(source, from) result(res)
         !! Parse and re-emit without differentiating.

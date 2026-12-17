@@ -13,7 +13,7 @@ derivative.
 | --- | --- |
 | scalar JVP and VJP | expressions, intrinsics, branches, supported calls |
 | array JVP | whole arrays, subscripts, loops, several directions |
-| array VJP | reductions, element writes, nested loops, affine and taped nonlinear recurrences, branches in loop bodies |
+| array VJP | reductions, element writes, nested loops, loops in loop bodies, affine and taped nonlinear recurrences, branches and rule calls in loop bodies |
 | `SPREAD` | JVP and dimension-wise reverse reduction |
 | derivative only | `--no-primal` in forward and reverse mode |
 | Hessian-vector product | one direction, forward over reverse |
@@ -41,9 +41,16 @@ recomputed in the iteration and values nothing overwrites later, such as
 `intent(in)` arrays. Otherwise the forward loop stores one outcome per
 iteration. Integer state carried across iterations, such as the entry counter
 of a sparse matrix assembly, is replayed from its value on loop entry, or
-stored per iteration when the loop also carries a nonlinear recurrence. A loop
-with stored outcomes or integer state runs serially, and any other loop gets
-the same OpenMP directive as without branches.
+stored per iteration when the loop also carries a nonlinear recurrence or a
+call. A loop with stored outcomes, integer state, calls or loops in its body
+runs serially, and any other loop gets the same OpenMP directive as without
+branches.
+
+A call inside a reverse-mode loop needs a rule with one intent per argument,
+see [Fortran library](library.html#derivative-rules). Its reverse stores what
+the call overwrites per iteration, at a cost of the trip count times the size
+of each stored variable. A loop in the body of another loop, such as the
+assembly in a time step, is reversed whole once per outer iteration.
 
 Integer and logical arguments the procedure writes, such as a status code,
 are outputs of the generated VJP and keep their final value. One that is only
@@ -63,13 +70,12 @@ dependent is the sole real `intent(out)` argument.
   outside one fixed concrete path
 - generic resolution by type, kind or rank, and user-defined operators
 - active I/O, and opaque calls without a rule
-- in reverse mode: calls inside loops, loops inside a branch inside a loop,
-  branches outside the innermost loop of a nest, and stored branch outcomes in
-  a nest whose inner bounds depend on an outer index
-- an `if` with an empty THEN block
-- `else if` directly in a procedure body, which the parser hands over broken.
-  The two-word form is refused, but the one-word `elseif` is not yet detected
-  and must be rewritten as nested if/else. Both forms work inside a loop.
+- in reverse mode: a call inside a loop whose rule gives an argument count
+  instead of intents, a loop inside a branch inside a loop, a loop in another
+  loop's body that needs per-iteration storage (a taped recurrence, a stored
+  branch outcome or a call), a variable that two statements of a loop with a
+  call overwrite, per-iteration stores of arrays of rank above one, and stored
+  values in a nest whose inner bounds depend on an outer index
 
 Registered statement rules may put impure calls into the generated code.
 

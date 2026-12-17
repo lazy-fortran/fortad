@@ -35,6 +35,7 @@ module fortad_reverse_loop
     !! recomputed or unchanged there, and its outcome is taped otherwise.
     !! Integer state carried across iterations, such as an entry counter, has
     !! no adjoint and is replayed from its value on entry to the loop.
+    use fortad_registry, only: call_rule_has_intents
     use fortad_ir, only: fad_proc_t, fad_base_name, &
         FAD_ASSIGN, FAD_DO, FAD_END_DO, FAD_IF, FAD_ELSE, &
         FAD_END_IF, FAD_VAR, FAD_INDEX, FAD_BINOP, FAD_CONST, &
@@ -50,7 +51,8 @@ module fortad_reverse_loop
         EVENT_PARTIAL = 3
 
     public :: loop_shape_t, analyse_loop, split_accumulation, target_base, &
-        branch_bounds, stmt_reads, is_passive_type
+        branch_bounds, stmt_reads, is_passive_type, matching_end_do, &
+        reads_name
 
     type :: loop_shape_t
         !! What `analyse_loop` found.
@@ -84,6 +86,13 @@ module fortad_reverse_loop
         integer :: n_passive = 0
         !> Number of `if` constructs in the body.
         integer :: n_branches = 0
+        !> Statements of the innermost body of the perfect nest. Every `do`
+        !> in it is a child loop with its own reversal.
+        integer :: body_first = 0, body_last = 0
+        integer, allocatable :: child_first(:)
+        integer :: n_children = 0
+        !> Calls with an intent rule in the body.
+        integer :: n_calls = 0
     end type loop_shape_t
 
 contains
@@ -95,7 +104,7 @@ contains
         type(loop_shape_t), intent(out) :: shape
         logical, intent(in), optional :: active(:)
         character(len=:), allocatable :: target
-        integer :: i, depth, if_depth, do_depth, max_do_depth, di, if_line
+        integer :: i, depth, if_depth, di, if_line, inner_last
         logical :: is_accum
 
         shape%status = LOOP_NOT_A_LOOP
@@ -134,7 +143,7 @@ contains
             room = max(16, shape%last - shape%first)
             allocate (shape%accumulators(room), shape%temporaries(room))
             allocate (shape%elements(room), shape%carried(room), &
-                shape%linear(room), shape%passive(room))
+                shape%linear(room), shape%passive(room), shape%child_first(room))
         end block
         shape%n_headers = 1
         shape%header_stmt(1) = first
@@ -153,10 +162,33 @@ contains
         shape%n_branches = 0
         if_depth = 0
         if_line = 0
-        do_depth = 1
-        max_do_depth = 1
+        shape%n_children = 0
+        shape%n_calls = 0
 
-        do i = first + 1, shape%last - 1
+        ! A `do` that spans the whole body of the level above is the next
+        ! level of a perfect nest, which inverts as one flat body.
+        inner_last = shape%last
+        do while (shape%header_stmt(shape%n_headers) + 1 < inner_last - 1)
+            i = shape%header_stmt(shape%n_headers) + 1
+            if (p%stmts(i)%kind /= FAD_DO) exit
+            if (matching_end_do(p, i) /= inner_last - 1) exit
+            if (shape%n_headers >= size(shape%header_stmt)) then
+                shape%status = LOOP_UNSUPPORTED
+                shape%message = "reverse mode: loop nest is deeper than "// &
+                    "fortad supports"
+                return
+            end if
+            shape%n_headers = shape%n_headers + 1
+            shape%header_stmt(shape%n_headers) = i
+            inner_last = inner_last - 1
+        end do
+        shape%body_first = shape%header_stmt(shape%n_headers) + 1
+        shape%body_last = inner_last - 1
+
+        i = shape%body_first - 1
+        do
+            i = i + 1
+            if (i > shape%body_last) exit
             select case (p%stmts(i)%kind)
             case (FAD_ASSIGN)
                 target = p%stmts(i)%target
@@ -212,17 +244,8 @@ contains
                     end if
                 end if
             case (FAD_DO)
-                ! A nested loop is part of the same nest: the accumulator's
-                ! adjoint is invariant across every level, so the whole nest
-                ! inverts as one unit with its headers reproduced in order.
-                shape%n_headers = shape%n_headers + 1
-                if (shape%n_headers > size(shape%header_stmt)) then
-                    shape%status = LOOP_UNSUPPORTED
-                    shape%message = "reverse mode: loop nest is deeper than "// &
-                        "fortad supports"
-                    return
-                end if
-                shape%header_stmt(shape%n_headers) = i
+                ! Any other loop in the body is a child: it is reversed as a
+                ! whole, and its own statements are its own business.
                 if (if_depth > 0) then
                     shape%status = LOOP_UNSUPPORTED
                     shape%message = "reverse mode: a loop inside the branch "// &
@@ -230,10 +253,9 @@ contains
                         "supported"
                     return
                 end if
-                do_depth = do_depth + 1
-                max_do_depth = max(max_do_depth, do_depth)
-            case (FAD_END_DO)
-                do_depth = do_depth - 1
+                shape%n_children = shape%n_children + 1
+                shape%child_first(shape%n_children) = i
+                i = matching_end_do(p, i)
             case (FAD_IF)
                 if_depth = if_depth + 1
                 if (if_depth == 1) if_line = p%stmts(i)%line
@@ -243,12 +265,18 @@ contains
             case (FAD_ELSE)
                 continue
             case (FAD_CALL_STMT)
-                shape%status = LOOP_UNSUPPORTED
-                shape%message = "reverse mode: the call to '"// &
-                    p%stmts(i)%target//"' at line "//itoa(p%stmts(i)%line)// &
-                    " lies inside a loop; structured calls inside loops are "// &
-                    "not supported"
-                return
+                ! Inside a loop the reverse sweep must know which actuals the
+                ! call overwrites, so the rule has to state its intents.
+                if (.not. call_rule_has_intents(p%stmts(i)%target)) then
+                    shape%status = LOOP_UNSUPPORTED
+                    shape%message = "reverse mode: the call to '"// &
+                        p%stmts(i)%target//"' at line "//itoa(p%stmts(i)%line)// &
+                        " lies inside a loop, so its call rule needs one "// &
+                        "intent per argument, NAME:in,out,inout,...: in "// &
+                        "place of the argument count"
+                    return
+                end if
+                shape%n_calls = shape%n_calls + 1
             case default
                 shape%status = LOOP_UNSUPPORTED
                 shape%message = "reverse mode: unsupported statement inside "// &
@@ -256,19 +284,6 @@ contains
                 return
             end select
         end do
-
-        ! The reverse sweep replays a nest as one flat body inside its
-        ! innermost loop, so a branch must sit there too.
-        if (shape%n_branches > 0) then
-            if_line = outer_branch_line(p, shape)
-            if (max_do_depth /= shape%n_headers .or. if_line >= 0) then
-                shape%status = LOOP_UNSUPPORTED
-                shape%message = "reverse mode: the branch at line "// &
-                    itoa(max(if_line, 0))//" lies outside the innermost "// &
-                    "loop of its nest; not supported"
-                return
-            end if
-        end if
 
         ! A carried variable the whole body is linear in needs no tape: every
         ! partial with respect to it is built from loop-invariant values, so the
@@ -289,15 +304,29 @@ contains
             return
         end if
 
-        if (shape%n_carried > 0 .and. p%stmts(first)%step /= 0) then
+        if ((shape%n_carried > 0 .or. shape%n_calls > 0) .and. &
+            any(p%stmts(shape%header_stmt(1:shape%n_headers))%step /= 0)) then
             shape%status = LOOP_UNSUPPORTED
-            shape%message = "reverse mode: a taped loop must have unit stride, "// &
-                "so that the iteration index maps directly onto the tape"
+            shape%message = "reverse mode: a loop with a recurrence or a call "// &
+                "must have unit stride, so that the reverse loop visits the "// &
+                "iterations backwards (line "//itoa(p%stmts(first)%line)//")"
+            return
+        end if
+
+        ! A reverse loop that runs backwards stores integer state per
+        ! iteration under a single-level index.
+        if (shape%n_calls > 0 .and. shape%n_passive > 0 .and. &
+            shape%n_headers > 1) then
+            shape%status = LOOP_UNSUPPORTED
+            shape%message = "reverse mode: integer state carried across the "// &
+                "iterations of a loop nest with calls (line "// &
+                itoa(p%stmts(first)%line)//") is not supported"
             return
         end if
 
         if (shape%n_accumulators == 0 .and. shape%n_elements == 0 .and. &
-            shape%n_carried == 0 .and. shape%n_passive == 0) then
+            shape%n_carried == 0 .and. shape%n_passive == 0 .and. &
+            shape%n_calls == 0 .and. shape%n_children == 0) then
             shape%status = LOOP_UNSUPPORTED
             shape%message = "reverse mode: this loop accumulates nothing, "// &
                 "writes no array element, and carries nothing across "// &
@@ -581,6 +610,26 @@ contains
                     exit
                 end if
                 k = k + 1
+            case (FAD_DO)
+                if (stmt_reads(p, k, name)) then
+                    event = EVENT_READ
+                    exit
+                end if
+                end_at = matching_end_do(p, k)
+                call first_event(p, k + 1, end_at - 1, name, e_then, ignored)
+                if (k == lo .and. end_at == hi) then
+                    ! The next level of a perfect nest runs the whole body.
+                    event = e_then
+                    k = end_at + 1
+                    exit
+                end if
+                ! A child loop may run no iteration at all.
+                if (e_then == EVENT_READ) then
+                    event = EVENT_READ
+                    exit
+                end if
+                if (e_then /= EVENT_NONE) event = EVENT_PARTIAL
+                k = end_at + 1
             case (FAD_IF)
                 if (stmt_reads(p, k, name)) then
                     event = EVENT_READ
@@ -742,29 +791,27 @@ contains
         end do
     end function overwritten
 
-    integer function outer_branch_line(p, shape) result(line)
-        !! Source line of the first `if` outside the innermost loop of the
-        !! nest, or -1 when every `if` lies inside it.
+    integer function matching_end_do(p, at) result(end_at)
+        !! The `end do` matching the `do` at statement `at`.
         type(fad_proc_t), intent(in) :: p
-        type(loop_shape_t), intent(in) :: shape
+        integer, intent(in) :: at
         integer :: k, depth
 
-        line = -1
-        depth = 1
-        do k = shape%first + 1, shape%last - 1
+        end_at = at
+        depth = 0
+        do k = at, p%n_stmts
             select case (p%stmts(k)%kind)
             case (FAD_DO)
                 depth = depth + 1
             case (FAD_END_DO)
                 depth = depth - 1
-            case (FAD_IF)
-                if (depth /= shape%n_headers) then
-                    line = p%stmts(k)%line
+                if (depth == 0) then
+                    end_at = k
                     return
                 end if
             end select
         end do
-    end function outer_branch_line
+    end function matching_end_do
 
     function itoa(n) result(text)
         integer, intent(in) :: n
