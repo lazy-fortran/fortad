@@ -9,10 +9,12 @@
 
 Inputs are float64 arrays on the CPU device; a scalar input is an array of
 shape (1,) or (), matching the Fortran scalar. Outputs are new Warp arrays
-that require gradients when any input does. Inside an active tape, or with
+that require gradients when any input does, except a fixed output such as
+an error estimate. Inside an active tape, or with
 ``tape=``, the call is recorded as one step whose backward adds the VJP to
 the inputs' ``grad``.
 """
+import numpy as np
 import warp as wp
 
 from ._op import DERIVATIVE_UNAVAILABLE, DerivativeUnavailable, contiguous
@@ -50,15 +52,16 @@ def function(op, on_error="raise"):
                                             "has no derivative", DERIVATIVE_UNAVAILABLE)
         requires = any(x.requires_grad for x in inputs)
         outputs = [wp.zeros(s if s else (1,), dtype=wp.float64, device="cpu",
-                            requires_grad=requires)
-                   for s in op.output_shapes(resolved)]
+                            requires_grad=requires and d)
+                   for s, d in zip(op.output_shapes(resolved), op.differentiable_outputs())]
         out_views = [o.numpy().reshape(s) for o, s in
                      zip(outputs, op.output_shapes(resolved))]
         op.value(shaped, resolved, out=out_views, on_error=on_error)
         tape = tape or _active_tape()
         if requires and tape is not None:
             def backward():
-                cotangents = [contiguous(o.grad.numpy().reshape(s))
+                cotangents = [contiguous(o.grad.numpy().reshape(s)) if o.requires_grad
+                              else np.zeros(s)
                               for o, s in zip(outputs, op.output_shapes(resolved))]
                 adjoints = op.vjp(shaped, cotangents, resolved, on_error=on_error)
                 for x, adjoint in zip(inputs, adjoints):

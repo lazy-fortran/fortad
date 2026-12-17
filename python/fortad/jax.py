@@ -8,7 +8,8 @@ The operation runs on the host through ``jax.pure_callback``, also under
 ``jit``; ``vmap`` calls it once per batch element. Gradients come from the
 operation's VJP. Forward mode (``jax.jvp``, ``jacfwd``) is not available
 through a custom VJP. Arrays are float64, so ``jax_enable_x64`` must be on.
-A gradient with respect to a fixed input is a JAX error.
+A gradient with respect to a fixed input is a JAX error. A fixed output,
+such as an error estimate, comes back under ``jax.lax.stop_gradient``.
 """
 import functools
 
@@ -84,7 +85,14 @@ def function(op, on_error="raise"):
         flags = op.differentiable()
         make = bound(tuple(sorted(resolved.items())), shapes)
         f = make(*(x for x, d in zip(inputs, flags) if not d))
-        return f(*(x for x, d in zip(inputs, flags) if d))
+        outputs = f(*(x for x, d in zip(inputs, flags) if d))
+        out_flags = op.differentiable_outputs()
+        if all(out_flags):
+            return outputs
+        if len(out_flags) == 1:
+            return jax.lax.stop_gradient(outputs)
+        return tuple(o if d else jax.lax.stop_gradient(o)
+                     for o, d in zip(outputs, out_flags))
 
     call.__name__ = op.name
     call.__doc__ = f"{op!r} for JAX."
