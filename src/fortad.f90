@@ -468,7 +468,7 @@ contains
         !! Pass an array element to a rule call through a scalar temporary.
         !!
         !! `call f(x(i), y)` becomes `t = x(i)`, `call f(t, y)` and, for an
-        !! `out` argument, `x(i) = t` after it. The rule then sees
+        !! `out` or `inout` argument, `x(i) = t` after it. The rule then sees
         !! a plain variable, and the copies differentiate as assignments.
         !! Only rules with intents say which copies are needed.
         type(fad_proc_t), intent(inout) :: p
@@ -510,9 +510,6 @@ contains
             do k = 1, size(c%call_args)
                 arg = c%call_args(k)
                 if (.not. is_element_arg(arg)) cycle
-                ! An `inout` element would be written twice in one iteration,
-                ! by its copy in and by the call, which a loop cannot reverse.
-                if (call_rule_intent(c%target, k) == "inout") cycle
                 element = emit_expr(p, arg)
                 di = p%decl_index(fad_base_name(element))
                 if (di == 0) cycle
@@ -543,9 +540,9 @@ contains
                 c%call_args(k) = p%add_expr(expr_var(tmp))
             end do
             ignored = p%add_stmt(c)
-            ! The copy back of each `out` element follows the call.
+            ! The copy back of each `out` or `inout` element follows the call.
             do k = 1, size(c%call_args)
-                if (call_rule_intent(c%target, k) /= "out") cycle
+                if (call_rule_intent(c%target, k) == "in") cycle
                 arg = old(i)%call_args(k)
                 if (.not. is_element_arg(arg)) cycle
                 s%kind = FAD_ASSIGN
