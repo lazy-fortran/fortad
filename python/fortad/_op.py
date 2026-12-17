@@ -15,7 +15,38 @@ def contiguous(array):
 
 
 class OperationError(RuntimeError):
-    """An operation returned a nonzero status."""
+    """An operation returned a nonzero status. ``code`` is the fortad code."""
+
+    def __init__(self, message, code=5):
+        super().__init__(message)
+        self.code = code
+
+
+class InvalidInput(OperationError, ValueError):
+    """Code 1: the inputs violate the operation's preconditions."""
+
+
+class NotConverged(OperationError):
+    """Code 2: an iteration did not reach its tolerance."""
+
+
+class Singular(OperationError):
+    """Code 3: a matrix or linearisation is singular."""
+
+
+class DerivativeUnavailable(OperationError):
+    """Code 4: the value exists but the derivative is undefined there."""
+
+
+# The fortad status codes of every operation's C entry points.
+OK, INVALID_INPUT, NOT_CONVERGED, SINGULAR, DERIVATIVE_UNAVAILABLE, INTERNAL = range(6)
+_ERRORS = {INVALID_INPUT: InvalidInput, NOT_CONVERGED: NotConverged,
+           SINGULAR: Singular, DERIVATIVE_UNAVAILABLE: DerivativeUnavailable}
+
+
+def error_for(code, message):
+    """The exception for a nonzero status ``code``."""
+    return _ERRORS.get(code, OperationError)(message, code)
 
 
 def load(path):
@@ -84,6 +115,7 @@ class Operation:
         if not lines or lines[0] != "fortad.op.v1" or lines[-1] != "end":
             raise OperationError(f"{self.name}: not a fortad.op.v1 description")
         self.version = "0"
+        self.status = None
         self.ints, self.inputs, self.outputs = [], [], []
         for line in lines[1:-1]:
             words = line.split(None, 3)
@@ -91,6 +123,8 @@ class Operation:
                 self.version = words[1]
             elif words[0] == "int":
                 self.ints.append(words[1])
+            elif words[0] == "status":
+                self.status = words[1]
             elif words[0] in ("in", "out"):
                 arg = _Arg(words[0], words[1], words[3] if len(words) > 3 else "")
                 (self.inputs if words[0] == "in" else self.outputs).append(arg)
@@ -152,7 +186,9 @@ class Operation:
 
     # Calls ----------------------------------------------------------------
 
-    def _call(self, function, ints, *groups):
+    def _call(self, function, ints, *groups, on_error="raise", results=()):
+        """Call an entry point. With ``on_error="nan"`` a failure fills
+        ``results`` with NaN instead of raising."""
         int_array = (ctypes.c_int64*max(1, len(self.ints)))(*[ints[n] for n in self.ints])
         lists = []
         for group in groups:
@@ -160,7 +196,11 @@ class Operation:
         message = ctypes.create_string_buffer(_MESSAGE)
         status = function(int_array, *lists, message, _MESSAGE)
         if status != 0:
-            raise OperationError(f"{self.name}: {message.value.decode() or status}")
+            if on_error == "nan":
+                for array in results:
+                    array[...] = np.nan
+                return
+            raise error_for(status, message.value.decode() or f"{self.name}: status {status}")
 
     @staticmethod
     def _array(value, name):
@@ -175,7 +215,7 @@ class Operation:
     def _outputs(self, ints):
         return [np.empty(s) for s in self.output_shapes(ints)]
 
-    def value(self, inputs, ints=None, out=None):
+    def value(self, inputs, ints=None, out=None, on_error="raise"):
         """Outputs, as a list, for ``inputs`` in declaration order. With
         ``out``, the outputs are written into those arrays."""
         inputs = [self._array(v, a.name) for v, a in zip(inputs, self.inputs)]
@@ -188,14 +228,14 @@ class Operation:
                 if o.shape != s or not o.flags.writeable:
                     raise ValueError(f"{self.name}: output {a.name} needs a writable "
                                      f"array of shape {s}")
-        self._call(self._value, ints, inputs, outputs)
+        self._call(self._value, ints, inputs, outputs, on_error=on_error, results=outputs)
         return outputs
 
-    def __call__(self, *inputs, **ints):
-        outputs = self.value(inputs, ints)
+    def __call__(self, *inputs, on_error="raise", **ints):
+        outputs = self.value(inputs, ints, on_error=on_error)
         return outputs[0] if len(outputs) == 1 else tuple(outputs)
 
-    def jvp(self, inputs, tangents, ints=None):
+    def jvp(self, inputs, tangents, ints=None, on_error="raise"):
         """``(outputs, output_tangents)`` for input ``tangents``."""
         inputs = [self._array(v, a.name) for v, a in zip(inputs, self.inputs)]
         ints = self.bind(inputs, ints)
@@ -205,10 +245,11 @@ class Operation:
                 raise ValueError(f"{self.name}: tangent of {a.name} has shape {t.shape}")
         outputs = self._outputs(ints)
         output_tangents = self._outputs(ints)
-        self._call(self._jvp, ints, inputs, tangents, outputs, output_tangents)
+        self._call(self._jvp, ints, inputs, tangents, outputs, output_tangents,
+                   on_error=on_error, results=[*outputs, *output_tangents])
         return outputs, output_tangents
 
-    def vjp(self, inputs, cotangents, ints=None):
+    def vjp(self, inputs, cotangents, ints=None, on_error="raise"):
         """Input cotangents, summed over outputs, for output ``cotangents``."""
         inputs = [self._array(v, a.name) for v, a in zip(inputs, self.inputs)]
         ints = self.bind(inputs, ints)
@@ -220,5 +261,6 @@ class Operation:
             if c.shape != s:
                 raise ValueError(f"{self.name}: cotangent of {a.name} needs shape {s}")
         adjoints = [np.empty_like(x) for x in inputs]
-        self._call(self._vjp, ints, inputs, cotangents, adjoints)
+        self._call(self._vjp, ints, inputs, cotangents, adjoints,
+                   on_error=on_error, results=adjoints)
         return adjoints

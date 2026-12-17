@@ -18,7 +18,18 @@ is a Python array of shape ``(m, n)``: the same memory, read with the axes
 in reverse order, so nothing is copied. Integer arguments that are an
 extent of some input are taken from its shape; others are passed by
 keyword. Inputs are never modified.
-"""
-from ._op import Library, Operation, OperationError, load
 
-__all__ = ["Library", "Operation", "OperationError", "load"]
+A failed call raises ``OperationError`` or one of its subclasses, chosen by
+the operation's status code: ``InvalidInput`` (1), ``NotConverged`` (2),
+``Singular`` (3), ``DerivativeUnavailable`` (4). The framework wrappers raise
+before anything is recorded for differentiation. A derivative that does not
+exist is reported, never returned as zero.
+"""
+from ._op import (DERIVATIVE_UNAVAILABLE, INTERNAL, INVALID_INPUT, NOT_CONVERGED, OK,
+                  SINGULAR, DerivativeUnavailable, InvalidInput, Library, NotConverged,
+                  Operation, OperationError, Singular, error_for, load)
+
+__all__ = ["Library", "Operation", "OperationError", "InvalidInput", "NotConverged",
+           "Singular", "DerivativeUnavailable", "error_for", "load", "OK",
+           "INVALID_INPUT", "NOT_CONVERGED", "SINGULAR", "DERIVATIVE_UNAVAILABLE",
+           "INTERNAL"]

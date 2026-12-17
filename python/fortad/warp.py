@@ -34,8 +34,9 @@ def _active_tape():
     return getattr(wp._src.context.runtime, "tape", None)
 
 
-def function(op):
-    """``f(*inputs, tape=None, **ints)`` computing ``op`` on Warp arrays."""
+def function(op, on_error="raise"):
+    """``f(*inputs, tape=None, **ints)`` computing ``op`` on Warp arrays. A
+    failure raises before the call is recorded; ``on_error="nan"`` gives NaN."""
 
     def call(*inputs, tape=None, **ints):
         views = [_numpy(x, op, a.name) for x, a in zip(inputs, op.inputs)]
@@ -49,13 +50,13 @@ def function(op):
                    for s in op.output_shapes(resolved)]
         out_views = [o.numpy().reshape(s) for o, s in
                      zip(outputs, op.output_shapes(resolved))]
-        op.value(shaped, resolved, out=out_views)
+        op.value(shaped, resolved, out=out_views, on_error=on_error)
         tape = tape or _active_tape()
         if requires and tape is not None:
             def backward():
                 cotangents = [contiguous(o.grad.numpy().reshape(s))
                               for o, s in zip(outputs, op.output_shapes(resolved))]
-                adjoints = op.vjp(shaped, cotangents, resolved)
+                adjoints = op.vjp(shaped, cotangents, resolved, on_error=on_error)
                 for x, adjoint in zip(inputs, adjoints):
                     if x.requires_grad:
                         grad = x.grad.numpy()

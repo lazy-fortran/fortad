@@ -95,10 +95,29 @@ lines over the same entry points.
   state between calls.
 - **Several outputs:** the reverse derivative sums the contributions of all
   outputs, one adjoint sweep per output.
-- **Errors:** a nonzero status raises `fortad.OperationError` with the
-  operation's message.
+- **Errors:** an optional last argument `integer, intent(out)` is the
+  operation's status, Go style: 0 on success, otherwise a fortad code, set
+  only on failure. A nonzero status raises the matching exception, a subclass
+  of `fortad.OperationError`. With `on_error="nan"` the call returns NaN
+  instead, for optimisers that try bad steps.
 - **Not supported:** forward mode in JAX (`jax.jvp`, `jacfwd`) through the
   custom VJP; GPU arrays; `intent(inout)` arguments.
+
+## Status codes
+
+| Code | Meaning | Python |
+| --- | --- | --- |
+| 0 | success | |
+| 1 | invalid input | `fortad.InvalidInput`, also a `ValueError` |
+| 2 | not converged | `fortad.NotConverged` |
+| 3 | singular | `fortad.Singular` |
+| 4 | derivative unavailable | `fortad.DerivativeUnavailable` |
+| 5 | internal | `fortad.OperationError` |
+
+A failed value is never differentiated: PyTorch and Warp raise before the
+call is recorded, and JAX reports the exception as its runtime error with the
+operation's message. Code 4 means the value exists but its derivative does
+not, for example at a kink. A derivative is never returned as a silent zero.
 
 ## Check an operation
 
@@ -140,3 +159,6 @@ in p real64
 out r real64 n
 end
 ```
+
+An operation with a status argument also lists `status <name>`. The entry
+points then return its code and write a message.

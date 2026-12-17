@@ -225,3 +225,46 @@ def test_solve_operation_frameworks(library):
     tape.backward(grads={u: wp.array(w0, dtype=wp.float64, device="cpu")})
     np.testing.assert_allclose(kw.grad.numpy(), gk, rtol=1e-10, atol=1e-12)
     np.testing.assert_allclose(fw.grad.numpy(), gf, rtol=1e-10, atol=1e-12)
+
+
+def test_status_raises_by_code_and_nan_on_request(library):
+    import fortad
+    checked = library.op("checked")
+    assert checked.status == "info"
+    good = np.array([0.25, 4.0, 9.0])
+    bad = np.array([-1.0, 4.0, 9.0])
+    np.testing.assert_allclose(checked(good), np.sqrt(good), rtol=RTOL)
+    with pytest.raises(fortad.InvalidInput, match="checked: status 1") as error:
+        checked(bad)
+    assert error.value.code == fortad.INVALID_INPUT and isinstance(error.value, ValueError)
+    with pytest.raises(fortad.InvalidInput):
+        checked.vjp((bad,), (np.ones(3),))
+    assert np.all(np.isnan(checked(bad, on_error="nan")))
+    assert np.all(np.isnan(checked.vjp((bad,), (np.ones(3),), on_error="nan")[0]))
+
+
+def test_status_in_frameworks(library):
+    import fortad
+    checked = library.op("checked")
+    bad = np.array([-1.0, 4.0, 9.0])
+    torch = pytest.importorskip("torch")
+    import fortad.torch
+    x = torch.tensor(bad, requires_grad=True)
+    with pytest.raises(fortad.InvalidInput):
+        fortad.torch.function(checked)(x)
+    y = fortad.torch.function(checked, on_error="nan")(x)
+    assert torch.isnan(y).all()
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+    import fortad.jax
+    # JAX reports a callback exception as its own runtime error with the message.
+    with pytest.raises(Exception, match="checked: status 1"):
+        jax.block_until_ready(fortad.jax.function(checked)(bad))
+    assert np.all(np.isnan(fortad.jax.function(checked, on_error="nan")(bad)))
+    wp = pytest.importorskip("warp")
+    import fortad.warp
+    xw = wp.array(bad, dtype=wp.float64, device="cpu", requires_grad=True)
+    with wp.Tape() as tape:
+        with pytest.raises(fortad.InvalidInput):
+            fortad.warp.function(checked)(xw)
+    assert len(tape.launches) == 0
