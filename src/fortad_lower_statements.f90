@@ -5,7 +5,8 @@ module fortad_lower_statements
         call_or_subscript_node, declaration_node, do_loop_node, if_node, &
         parameter_declaration_node, subroutine_call_node, use_statement_node, &
         comment_node, allocate_statement_node, deallocate_statement_node, &
-        pointer_assignment_node, return_node, get_source_line, directive_node
+        pointer_assignment_node, return_node, get_source_line, directive_node, &
+        implicit_statement_node
     use fortfront_compiler, only: get_select_type_info, get_type_guard_info, &
         get_declaration_initializer, get_array_literal_elements, &
         component_access_query_t, query_component_access, query_derived_type, &
@@ -178,6 +179,11 @@ contains
 
             type is (directive_node)
             call lower_directive(n%text, n%line, proc, status)
+
+            type is (implicit_statement_node)
+            ! FortFront has applied the typing rules to every declaration, and
+            ! generated procedures state their own `implicit none`.
+            return
 
             type is (import_statement_node)
             ! IMPORT is specification-only metadata for an interface body.
