@@ -35,11 +35,12 @@ module fortad_reverse
     use fortad_rules, only: jvp_binop, jvp_unop, jvp_call, has_rule, &
         fad_add, fad_mul, fad_div, fad_neg, fad_real, fad_fn1, fad_fn3
     use fortad_registry, only: call_rule_has, call_rule_lines, &
-        call_rule_substitute
+        call_rule_substitute, call_rule_intent, call_rule_reads_arg, &
+        call_rule_n_args, call_rule_has_intents
     use fortad_emit, only: emit_expr
     use fortad_reverse_loop, only: loop_shape_t, analyse_loop, LOOP_OK, &
         split_accumulation, target_base, branch_bounds, stmt_reads, &
-        is_passive_type
+        is_passive_type, matching_end_do
     implicit none
     private
 
@@ -69,6 +70,18 @@ module fortad_reverse
         logical :: ok = .false.
         character(len=:), allocatable :: message
     end type reverse_status_t
+
+    type :: call_record_t
+        !! An opaque call whose registered rule is applied in reverse.
+        character(len=:), allocatable :: name
+        character(len=512), allocatable :: args(:)
+        !> Inside a loop: the per-iteration store of each actual whose value
+        !> the reverse sweep needs, blank where none is needed, and the
+        !> counter of the call's executions.
+        character(len=64), allocatable :: snap(:)
+        character(len=:), allocatable :: counter
+        integer :: line = 0
+    end type call_record_t
 
     type :: loop_record_t
         !! What the reverse sweep needs to invert one reduction loop.
@@ -114,6 +127,22 @@ module fortad_reverse
         integer, allocatable :: br_cond(:)
         logical, allocatable :: br_taped(:)
         integer :: n_br = 0
+        !> SSA name each accumulator held before the loop.
+        character(len=64), allocatable :: accum_in(:)
+        !> Calls with an intent rule in the body.
+        type(call_record_t), allocatable :: calls(:)
+        integer :: n_calls = 0
+        !> Variables the calls overwrite, the store of their value on entry
+        !> to each iteration, and the iteration counter indexing it.
+        character(len=64), allocatable :: entry_var(:), entry_snap(:)
+        integer :: n_entry = 0
+        character(len=:), allocatable :: iter_counter
+        !> Loops in the body that are not levels of the nest, reversed whole
+        !> in place. `replay` holds the forward statements of a child, run
+        !> again in the recompute part of its parent's reverse iteration.
+        type(loop_record_t), allocatable :: children(:)
+        integer :: n_children = 0
+        type(fad_stmt_t), allocatable :: replay(:)
     end type loop_record_t
 
     !> Marker in `body_sign` for an array-element target, distinguishing it
@@ -128,6 +157,16 @@ module fortad_reverse
     integer, parameter :: BRANCH_IF = 4
     integer, parameter :: BRANCH_ELSE = 5
     integer, parameter :: BRANCH_END = 6
+
+    !> Markers in `body_sign` for a call and for a child loop; `body_rhs`
+    !> holds its index in the loop record.
+    integer, parameter :: CALL_TARGET = 7
+    integer, parameter :: CHILD_LOOP = 8
+
+    !> Kinds of an item in a branch arm.
+    integer, parameter :: ARM_ASSIGN = 1
+    integer, parameter :: ARM_BRANCH = 2
+    integer, parameter :: ARM_CALL = 3
 
     integer, parameter :: ORDER_STMT = 1
     integer, parameter :: ORDER_LOOP = 2
@@ -155,12 +194,6 @@ module fortad_reverse
         logical :: component = .false.
     end type allocation_record_t
 
-    type :: call_record_t
-        !! An opaque call whose registered rule is applied in reverse.
-        character(len=:), allocatable :: name
-        character(len=512), allocatable :: args(:)
-    end type call_record_t
-
     type :: branch_record_t
         !! What the reverse sweep needs to invert one if/else construct.
         !!
@@ -177,6 +210,15 @@ module fortad_reverse
         character(len=64), allocatable :: merge_from_then(:)
         character(len=64), allocatable :: merge_from_else(:)
         integer :: n_merge = 0
+        !> Each arm in program order: an assignment from `*_lhs` and `*_rhs`,
+        !> a nested branch from `sub`, or a call from `calls`, with its index.
+        integer, allocatable :: then_kind(:), then_ref(:)
+        integer, allocatable :: else_kind(:), else_ref(:)
+        integer :: n_then_items = 0, n_else_items = 0
+        type(branch_record_t), allocatable :: sub(:)
+        integer :: n_sub = 0
+        type(call_record_t), allocatable :: calls(:)
+        integer :: n_calls = 0
     end type branch_record_t
 
     type :: branch_frame_t
@@ -701,10 +743,15 @@ contains
                         "'; register one with fad_add_call_rule"
                     return
                 end if
-                if (depth > 0) then
+                if (call_rule_has_intents(primal%stmts(i)%target) .and. &
+                    size(primal%stmts(i)%call_args) /= &
+                    call_rule_n_args(primal%stmts(i)%target)) then
                     status%ok = .false.
-                    status%message = "reverse mode: structured calls inside "// &
-                        "loops are not supported"
+                    status%message = "the call to '"//primal%stmts(i)%target// &
+                        "' at line "//itoa(primal%stmts(i)%line)//" passes "// &
+                        itoa(size(primal%stmts(i)%call_args))//" arguments, "// &
+                        "and its call rule states "// &
+                        itoa(call_rule_n_args(primal%stmts(i)%target))//" intents"
                     return
                 end if
             case (FAD_ALLOCATE, FAD_DEALLOCATE, FAD_MOVE_ALLOC)
@@ -2754,7 +2801,7 @@ contains
                 end if
                 n_loops = n_loops + 1
                 call emit_loop_forward(primal, adjoint, ssa, shape, &
-                    loops(n_loops), status)
+                    loops(n_loops), status, active, .false.)
                 if (.not. status%ok) return
                 n_order = n_order + 1
                 order_kind(n_order) = ORDER_LOOP
@@ -2793,37 +2840,8 @@ contains
                     return
                 end if
                 n_calls = n_calls + 1
-                calls(n_calls)%name = primal%stmts(i)%target
-                allocate (calls(n_calls)%args(size(primal%stmts(i)%call_args)))
-                s%kind = FAD_CALL_STMT
-                s%target = primal%stmts(i)%target
-                if (allocated(s%call_args)) deallocate (s%call_args)
-                allocate (s%call_args(size(primal%stmts(i)%call_args)))
-                do k = 1, size(s%call_args)
-                    if (primal%exprs(primal%stmts(i)%call_args(k))%kind /= &
-                        FAD_VAR) then
-                        status%ok = .false.
-                        status%message = "reverse mode: structured call arguments "// &
-                            "must be simple variables"
-                        return
-                    end if
-                    s%call_args(k) = copy_renamed( &
-                        primal, adjoint, primal%stmts(i)%call_args(k), ssa)
-                    actual = emit_expr(adjoint, s%call_args(k))
-                    calls(n_calls)%args(k) = trim(actual)
-                    ! A local the call writes has no assignment to declare it.
-                    di = primal%decl_index(trim(fad_base_name(actual)))
-                    if (di > 0 .and. adjoint%decl_index(trim(actual)) == 0) then
-                        if (primal%decls(di)%intent == FAD_INTENT_NONE .and. &
-                            .not. primal%decls(di)%is_parameter) then
-                            call copy_decl(d, primal%decls(di))
-                            d%name = trim(actual)
-                            d%is_result = .false.
-                            ignored = adjoint%add_decl(d)
-                        end if
-                    end if
-                end do
-                ignored = adjoint%add_stmt(s)
+                call emit_top_call(primal, adjoint, ssa, i, calls(n_calls), status)
+                if (.not. status%ok) return
                 n_order = n_order + 1
                 order_kind(n_order) = ORDER_CALL
                 order_index(n_order) = n_calls
@@ -3714,7 +3732,8 @@ contains
         end if
     end function lower_name_char
 
-    subroutine emit_branch_forward(primal, adjoint, ssa, first, rec, after, status)
+    recursive subroutine emit_branch_forward(primal, adjoint, ssa, first, rec, &
+            after, status)
         !! Emit one if/else, renaming each arm independently and merging.
         !!
         !! Each arm is straight-line, so SSA works inside it. The arms disagree
@@ -3733,7 +3752,7 @@ contains
         type(fad_decl_t) :: d
         type(ssa_map_t) :: before, after_then
         character(len=:), allocatable :: fresh, merged, from_then, from_else
-        integer :: i, di, ignored, else_at, end_at, depth
+        integer :: i, ignored, else_at, end_at, depth, else_stmt
 
         after = first + 1
 
@@ -3778,6 +3797,9 @@ contains
         allocate (rec%merge_name(end_at - first))
         allocate (rec%merge_from_then(end_at - first))
         allocate (rec%merge_from_else(end_at - first))
+        allocate (rec%then_kind(end_at - first), rec%then_ref(end_at - first))
+        allocate (rec%else_kind(end_at - first), rec%else_ref(end_at - first))
+        allocate (rec%sub(end_at - first), rec%calls(end_at - first))
         rec%n_then = 0
         rec%n_else = 0
         rec%n_merge = 0
@@ -3786,20 +3808,21 @@ contains
         s%value = rec%cond
         ignored = adjoint%add_stmt(s)
 
-        call emit_arm(primal, adjoint, ssa, first + 1, &
-            merge(else_at, end_at, else_at > 0) - 1, &
-            rec%then_lhs, rec%then_rhs, rec%n_then, status)
+        call emit_branch_arm(primal, adjoint, ssa, first + 1, &
+            merge(else_at, end_at, else_at > 0) - 1, rec, .true., status)
         if (.not. status%ok) return
         after_then = ssa
 
         s%kind = FAD_ELSE
         s%value = 0
-        ignored = adjoint%add_stmt(s)
+        else_stmt = adjoint%add_stmt(s)
 
-        ssa = before
+        ! Only the current names go back: the version counters must keep
+        ! what the then arm used.
+        ssa%current = before%current
         if (else_at > 0) then
-            call emit_arm(primal, adjoint, ssa, else_at + 1, end_at - 1, &
-                rec%else_lhs, rec%else_rhs, rec%n_else, status)
+            call emit_branch_arm(primal, adjoint, ssa, else_at + 1, end_at - 1, &
+                rec, .false., status)
             if (.not. status%ok) return
         end if
 
@@ -3837,11 +3860,103 @@ contains
         s%value = 0
         ignored = adjoint%add_stmt(s)
 
-        call splice_then_merges(adjoint, rec)
+        call splice_then_merges(adjoint, rec, else_stmt)
     end subroutine emit_branch_forward
 
+    recursive subroutine emit_branch_arm(primal, adjoint, ssa, lo, hi, rec, &
+            in_then, status)
+        !! Emit one arm's statements in SSA form, recording them in order.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(ssa_map_t), intent(inout) :: ssa
+        integer, intent(in) :: lo, hi
+        type(branch_record_t), intent(inout) :: rec
+        logical, intent(in) :: in_then
+        type(reverse_status_t), intent(inout) :: status
+        type(fad_stmt_t) :: s
+        type(fad_decl_t) :: d
+        character(len=:), allocatable :: fresh
+        integer :: i, di, ignored, after
+
+        i = lo
+        do while (i <= hi)
+            select case (primal%stmts(i)%kind)
+            case (FAD_IF)
+                rec%n_sub = rec%n_sub + 1
+                call emit_branch_forward(primal, adjoint, ssa, i, &
+                    rec%sub(rec%n_sub), after, status)
+                if (.not. status%ok) return
+                call add_item(ARM_BRANCH, rec%n_sub)
+                i = after
+                cycle
+            case (FAD_CALL_STMT)
+                rec%n_calls = rec%n_calls + 1
+                call emit_top_call(primal, adjoint, ssa, i, &
+                    rec%calls(rec%n_calls), status)
+                if (.not. status%ok) return
+                call add_item(ARM_CALL, rec%n_calls)
+                i = i + 1
+                cycle
+            case (FAD_ASSIGN)
+                continue
+            case default
+                status%ok = .false.
+                status%message = "reverse mode: unsupported statement in a "// &
+                    "branch arm (line "//itoa(primal%stmts(i)%line)//")"
+                return
+            end select
+            di = primal%decl_index_of(primal%stmts(i)%target)
+            if (di == 0) then
+                status%ok = .false.
+                status%message = "assignment to undeclared '"// &
+                    primal%stmts(i)%target//"'"
+                return
+            end if
+            s%kind = FAD_ASSIGN
+            s%value = copy_renamed(primal, adjoint, primal%stmts(i)%value, ssa)
+            call ssa_fresh(ssa, primal%stmts(i)%target, fresh)
+            s%target = fresh
+            call copy_decl(d, primal%decls(di))
+            d%name = fresh
+            d%intent = FAD_INTENT_NONE
+            d%is_result = .false.
+            d%is_optional = .false.
+            ignored = adjoint%add_decl(d)
+            ignored = adjoint%add_stmt(s)
+            if (in_then) then
+                rec%n_then = rec%n_then + 1
+                rec%then_lhs(rec%n_then) = fresh
+                rec%then_rhs(rec%n_then) = s%value
+                call add_item(ARM_ASSIGN, rec%n_then)
+            else
+                rec%n_else = rec%n_else + 1
+                rec%else_lhs(rec%n_else) = fresh
+                rec%else_rhs(rec%n_else) = s%value
+                call add_item(ARM_ASSIGN, rec%n_else)
+            end if
+            i = i + 1
+        end do
+
+    contains
+
+        subroutine add_item(kind, ref)
+            integer, intent(in) :: kind, ref
+
+            if (in_then) then
+                rec%n_then_items = rec%n_then_items + 1
+                rec%then_kind(rec%n_then_items) = kind
+                rec%then_ref(rec%n_then_items) = ref
+            else
+                rec%n_else_items = rec%n_else_items + 1
+                rec%else_kind(rec%n_else_items) = kind
+                rec%else_ref(rec%n_else_items) = ref
+            end if
+        end subroutine add_item
+
+    end subroutine emit_branch_arm
+
     subroutine emit_arm(primal, adjoint, ssa, lo, hi, arm_lhs, arm_rhs, n, status)
-        !! Emit one arm's statements in SSA form, recording them.
+        !! Emit one SELECT TYPE arm's assignments in SSA form, recording them.
         type(fad_proc_t), intent(in) :: primal
         type(fad_proc_t), intent(inout) :: adjoint
         type(ssa_map_t), intent(inout) :: ssa
@@ -3859,7 +3974,7 @@ contains
             if (primal%stmts(i)%kind /= FAD_ASSIGN) then
                 status%ok = .false.
                 status%message = "reverse mode: only assignments are supported "// &
-                    "inside a branch arm"
+                    "inside a select type arm"
                 return
             end if
             di = primal%decl_index_of(primal%stmts(i)%target)
@@ -3886,7 +4001,7 @@ contains
         end do
     end subroutine emit_arm
 
-    subroutine splice_then_merges(adjoint, rec)
+    subroutine splice_then_merges(adjoint, rec, else_stmt)
         !! Put the then-arm's merge writes at the end of the then arm.
         !!
         !! They are built after the else arm, because the merge names are only
@@ -3894,20 +4009,15 @@ contains
         !! into place rather than emitted where they belong.
         type(fad_proc_t), intent(inout) :: adjoint
         type(branch_record_t), intent(in) :: rec
+        !> The branch's own `else`. A nested branch in the else arm has one
+        !> of its own after it.
+        integer, intent(in) :: else_stmt
         type(fad_stmt_t), allocatable :: rebuilt(:)
         type(fad_stmt_t) :: s
         integer :: i, k, else_at, n_new
 
         if (rec%n_merge == 0) return
-
-        else_at = 0
-        do i = adjoint%n_stmts, 1, -1
-            if (adjoint%stmts(i)%kind == FAD_ELSE) then
-                else_at = i
-                exit
-            end if
-        end do
-        if (else_at == 0) return
+        else_at = else_stmt
 
         allocate (rebuilt(adjoint%n_stmts + rec%n_merge))
         n_new = 0
@@ -3936,22 +4046,92 @@ contains
         adjoint%n_stmts = n_new
     end subroutine splice_then_merges
 
-    subroutine emit_loop_forward(primal, adjoint, ssa, shape, rec, status)
+    subroutine emit_top_call(primal, adjoint, ssa, at, call, status)
+        !! Emit a call outside a loop and record it for its reverse rule.
+        !!
+        !! The record keeps the current SSA names, so a call after a scalar
+        !! assignment still refers to the value that reaches it.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(ssa_map_t), intent(in) :: ssa
+        integer, intent(in) :: at
+        type(call_record_t), intent(out) :: call
+        type(reverse_status_t), intent(inout) :: status
+        type(fad_stmt_t) :: s
+        type(fad_decl_t) :: d
+        character(len=:), allocatable :: actual
+        integer :: k, di, ignored
+
+        call%name = primal%stmts(at)%target
+        call%line = primal%stmts(at)%line
+        allocate (call%args(size(primal%stmts(at)%call_args)))
+        s%kind = FAD_CALL_STMT
+        s%target = primal%stmts(at)%target
+        allocate (s%call_args(size(primal%stmts(at)%call_args)))
+        do k = 1, size(s%call_args)
+            if (primal%exprs(primal%stmts(at)%call_args(k))%kind /= FAD_VAR) then
+                status%ok = .false.
+                status%message = "reverse mode: structured call arguments "// &
+                    "must be simple variables"
+                return
+            end if
+            s%call_args(k) = copy_renamed(primal, adjoint, &
+                primal%stmts(at)%call_args(k), ssa)
+            actual = emit_expr(adjoint, s%call_args(k))
+            call%args(k) = trim(actual)
+            ! A local the call writes has no assignment to declare it.
+            di = primal%decl_index(trim(fad_base_name(actual)))
+            if (di > 0 .and. adjoint%decl_index(trim(actual)) == 0) then
+                if (primal%decls(di)%intent == FAD_INTENT_NONE .and. &
+                    .not. primal%decls(di)%is_parameter) then
+                    call copy_decl(d, primal%decls(di))
+                    d%name = trim(actual)
+                    d%is_result = .false.
+                    ignored = adjoint%add_decl(d)
+                end if
+            end if
+        end do
+        ignored = adjoint%add_stmt(s)
+    end subroutine emit_top_call
+
+    recursive subroutine emit_loop_forward(primal, adjoint, ssa, shape, rec, &
+            status, active, nested)
         !! Emit one reduction loop, and record what the reverse sweep needs.
+        !!
+        !! A `nested` loop is the child of another loop's body. Its reversal
+        !! runs once per iteration of the parent, so it may not keep anything
+        !! per iteration of its own.
         type(fad_proc_t), intent(in) :: primal
         type(fad_proc_t), intent(inout) :: adjoint
         type(ssa_map_t), intent(inout) :: ssa
         type(loop_shape_t), intent(in) :: shape
         type(loop_record_t), intent(out) :: rec
         type(reverse_status_t), intent(inout) :: status
+        logical, intent(in) :: active(:)
+        logical, intent(in) :: nested
         type(fad_stmt_t) :: s
         type(fad_decl_t) :: d
         character(len=:), allocatable :: fresh, incoming, current
         character(len=64), allocatable :: carried_entry(:)
         type(branch_frame_t), allocatable :: frames(:)
-        integer :: i, k, di, ignored, depth, n_opened
+        integer :: i, k, di, ignored, depth, n_opened, n_call
+        logical :: descending
 
         rec%shape = shape
+        ! The reverse loop of a recurrence or of a call visits the iterations
+        ! backwards.
+        descending = shape%n_carried > 0 .or. shape%n_calls > 0
+        if (nested) then
+            if (shape%n_carried > shape%n_linear .or. shape%n_calls > 0 .or. &
+                (shape%n_carried > 0 .and. shape%n_passive > 0)) then
+                status%ok = .false.
+                status%message = "reverse mode: the loop at line "// &
+                    itoa(primal%stmts(shape%first)%line)//" inside another "// &
+                    "loop's body needs per-iteration storage, a recurrence or "// &
+                    "a call; not supported there"
+                return
+            end if
+        end if
         rec%var = primal%stmts(shape%first)%target
 
         ! Loop bounds are evaluated outside the loop, so they use the SSA names
@@ -3983,8 +4163,10 @@ contains
         ! Each accumulator gets one local for the whole loop, seeded from its
         ! incoming SSA value. After the loop that local is the current version.
         allocate (rec%accum_names(max(1, shape%n_accumulators)))
+        allocate (rec%accum_in(max(1, shape%n_accumulators)))
         do k = 1, shape%n_accumulators
             call ssa_lookup(ssa, trim(shape%accumulators(k)), incoming)
+            rec%accum_in(k) = incoming
             call ssa_fresh(ssa, trim(shape%accumulators(k)), fresh)
             di = primal%decl_index(trim(shape%accumulators(k)))
             call copy_decl(d, primal%decls(di))
@@ -4064,8 +4246,9 @@ contains
         rec%taped = shape%n_carried > shape%n_linear
         ! A reverse loop that runs backwards cannot replay integer state from
         ! the loop entry, so that state is stored per iteration.
-        if (shape%n_carried > 0 .and. shape%n_passive > 0) rec%taped = .true.
-        if (shape%n_headers > 1) then
+        if (descending .and. shape%n_passive > 0) rec%taped = .true.
+        ! A child's tape would be overwritten by the next parent iteration.
+        if (shape%n_headers > 1 .or. nested) then
             rec%taped = .false.
         else if (.not. rec%taped) then
             do k = 1, shape%n_temporaries
@@ -4105,7 +4288,7 @@ contains
                     ignored = adjoint%add_decl(d)
                 end do
                 do k = 1, shape%n_passive
-                    if (shape%n_carried == 0) exit
+                    if (.not. descending) exit
                     di = primal%decl_index(trim(shape%passive(k)))
                     call copy_decl(d, primal%decls(di))
                     d%name = trim(shape%passive(k))//"_tape"
@@ -4199,6 +4382,15 @@ contains
 
         call prepare_loop_branches(primal, adjoint, shape, rec, status)
         if (.not. status%ok) return
+        if (nested .and. any(rec%br_taped(1:rec%n_br))) then
+            status%ok = .false.
+            status%message = "reverse mode: a branch in the loop at line "// &
+                itoa(primal%stmts(shape%first)%line)//" inside another loop's "// &
+                "body needs its outcome stored; not supported there"
+            return
+        end if
+        call prepare_loop_calls(primal, adjoint, ssa, shape, rec, status)
+        if (.not. status%ok) return
 
         do k = 1, rec%n_levels
             s%kind = FAD_DO
@@ -4212,6 +4404,22 @@ contains
                 ignored = adjoint%add_stmt(s)
             end if
         end do
+
+        ! Count the iteration and store what the calls overwrite as it enters.
+        if (rec%n_calls > 0) then
+            s%kind = FAD_ASSIGN
+            s%target = rec%iter_counter
+            s%value = adjoint%add_expr(expr_binop("+", &
+                adjoint%add_expr(expr_var(rec%iter_counter)), &
+                adjoint%add_expr(expr_const("1"))))
+            ignored = adjoint%add_stmt(s)
+            do k = 1, rec%n_entry
+                s%target = snap_target(primal, rec%entry_var(k), &
+                    rec%entry_snap(k), rec%iter_counter)
+                s%value = adjoint%add_expr(expr_var(trim(rec%entry_var(k))))
+                ignored = adjoint%add_stmt(s)
+            end do
+        end if
 
         ! Store each carried value as it enters the iteration.
         if (rec%taped) then
@@ -4241,9 +4449,29 @@ contains
         allocate (frames(max(1, shape%n_branches)))
         depth = 0
         n_opened = 0
+        n_call = 0
+        allocate (rec%children(max(1, shape%n_children)))
+        rec%n_children = 0
 
-        do i = shape%first + 1, shape%last - 1
+        i = shape%body_first - 1
+        do
+            i = i + 1
+            if (i > shape%body_last) exit
             select case (primal%stmts(i)%kind)
+            case (FAD_DO)
+                rec%n_children = rec%n_children + 1
+                call emit_child_loop(primal, adjoint, ssa, i, &
+                    rec%children(rec%n_children), active, status)
+                if (.not. status%ok) return
+                call add_body_record(rec, "", rec%n_children, CHILD_LOOP)
+                i = rec%children(rec%n_children)%shape%last
+                cycle
+            case (FAD_CALL_STMT)
+                n_call = n_call + 1
+                call emit_loop_call(primal, adjoint, ssa, i, rec, n_call, status)
+                if (.not. status%ok) return
+                call add_body_record(rec, "", n_call, CALL_TARGET)
+                cycle
             case (FAD_IF)
                 depth = depth + 1
                 n_opened = n_opened + 1
@@ -4435,6 +4663,389 @@ contains
         end do
     end subroutine emit_loop_forward
 
+    subroutine prepare_loop_calls(primal, adjoint, ssa, shape, rec, status)
+        !! Set up the per-iteration stores the calls of a loop body need.
+        !!
+        !! The reverse iteration does not run a call again. It restores what
+        !! the call overwrote, as it stood on entry to the iteration, and the
+        !! values the rule's adjoint statements read as they stood after the
+        !! call. Each store holds one copy per iteration, so it costs the trip
+        !! count times the size of the variable.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(ssa_map_t), intent(in) :: ssa
+        type(loop_shape_t), intent(in) :: shape
+        type(loop_record_t), intent(inout) :: rec
+        type(reverse_status_t), intent(inout) :: status
+        type(fad_stmt_t) :: st
+        character(len=:), allocatable :: prefix, name, base, intent, current
+        integer :: k, c, j, g, di, n, level, outer, total, ignored
+
+        rec%n_calls = shape%n_calls
+        rec%n_entry = 0
+        allocate (rec%calls(max(1, rec%n_calls)))
+        allocate (rec%entry_var(max(1, 16*rec%n_calls)))
+        allocate (rec%entry_snap(max(1, 16*rec%n_calls)))
+        if (rec%n_calls == 0) return
+
+        g = 1
+        do while (adjoint%decl_index("fad_l"//itoa(g)//"_n") > 0)
+            g = g + 1
+        end do
+        prefix = "fad_l"//itoa(g)
+        rec%iter_counter = prefix//"_n"
+        ignored = adjoint%add_decl_fields(rec%iter_counter, "integer", &
+            FAD_INTENT_NONE, .false., .false., .false., .false., "")
+        call emit_set(rec%iter_counter, adjoint%add_expr(expr_const("0")))
+
+        ! One copy per innermost iteration: the product of the trip counts,
+        ! known before the nest only when no inner bound reads an outer index.
+        do level = 2, rec%n_levels
+            do outer = 1, level - 1
+                if (stmt_reads(primal, shape%header_stmt(level), &
+                    trim(rec%nest_var(outer)))) then
+                    status%ok = .false.
+                    status%message = "reverse mode: the loop nest at line "// &
+                        itoa(primal%stmts(shape%first)%line)//" has calls and "// &
+                        "inner bounds that depend on an outer index; not supported"
+                    return
+                end if
+            end do
+        end do
+        total = trip_count_expr(adjoint, rec, 1)
+        do level = 2, rec%n_levels
+            total = adjoint%add_expr(expr_binop("*", total, &
+                trip_count_expr(adjoint, rec, level)))
+        end do
+
+        c = 0
+        k = shape%body_first - 1
+        do
+            k = k + 1
+            if (k > shape%body_last) exit
+            if (primal%stmts(k)%kind == FAD_DO) then
+                k = matching_end_do(primal, k)
+                cycle
+            end if
+            if (primal%stmts(k)%kind /= FAD_CALL_STMT) cycle
+            c = c + 1
+            name = primal%stmts(k)%target
+            rec%calls(c)%name = name
+            rec%calls(c)%line = primal%stmts(k)%line
+            n = size(primal%stmts(k)%call_args)
+            allocate (rec%calls(c)%args(n), rec%calls(c)%snap(n))
+            rec%calls(c)%args = ""
+            rec%calls(c)%snap = ""
+            rec%calls(c)%counter = prefix//"_c"//itoa(c)//"_n"
+            ignored = adjoint%add_decl_fields(rec%calls(c)%counter, "integer", &
+                FAD_INTENT_NONE, .false., .false., .false., .false., "")
+            call emit_set(rec%calls(c)%counter, adjoint%add_expr(expr_const("0")))
+            do j = 1, n
+                if (primal%exprs(primal%stmts(k)%call_args(j))%kind /= FAD_VAR) then
+                    call refuse_call(k, "passes an expression as argument "// &
+                        itoa(j)//"; inside a loop every actual must be a variable")
+                    return
+                end if
+                base = fad_base_name(emit_expr(primal, primal%stmts(k)%call_args(j)))
+                di = primal%decl_index(base)
+                if (di == 0) cycle
+                if (primal%decls(di)%is_parameter) cycle
+                intent = call_rule_intent(name, j)
+                ! A status passes through unchanged and is never restored.
+                if (intent /= "in" .and. is_passive_type(primal%decls(di)%type_name) &
+                    .and. .not. primal%decls(di)%is_array) cycle
+                if (intent == "in") then
+                    if (.not. call_rule_reads_arg(name, j)) cycle
+                    if (.not. written_in_loop(base, 0)) cycle
+                else if (written_in_loop(base, k)) then
+                    call refuse_call(k, "overwrites '"//base//"', which another "// &
+                        "statement of the loop also writes")
+                    return
+                end if
+                if (primal%decls(di)%is_array) then
+                    if (index(primal%decls(di)%dims, ",") > 0) then
+                        call refuse_call(k, "needs '"//base//"' stored per "// &
+                            "iteration, and only scalars and rank-one arrays can be")
+                        return
+                    end if
+                end if
+                rec%calls(c)%snap(j) = prefix//"_c"//itoa(c)//"_a"//itoa(j)
+                call declare_store(trim(rec%calls(c)%snap(j)), base, di, total)
+                if (intent == "in") cycle
+                call ssa_lookup(ssa, base, current)
+                if (is_known_name(rec%entry_var, rec%n_entry, current)) cycle
+                rec%n_entry = rec%n_entry + 1
+                rec%entry_var(rec%n_entry) = current
+                rec%entry_snap(rec%n_entry) = prefix//"_e"//itoa(rec%n_entry)
+                call declare_store(trim(rec%entry_snap(rec%n_entry)), base, di, &
+                    total)
+            end do
+        end do
+
+    contains
+
+        subroutine emit_set(target, value)
+            character(len=*), intent(in) :: target
+            integer, intent(in) :: value
+            integer :: unused
+
+            call reset_reverse_statement(st)
+            st%kind = FAD_ASSIGN
+            st%target = target
+            st%value = value
+            unused = adjoint%add_stmt(st)
+        end subroutine emit_set
+
+        subroutine declare_store(store, base, di, total)
+            !! An allocatable store with one trailing slot per iteration.
+            character(len=*), intent(in) :: store, base
+            integer, intent(in) :: di, total
+            integer :: unused
+
+            if (primal%decls(di)%is_array) then
+                unused = adjoint%add_decl_fields(store, primal%decls(di)%type_name, &
+                    FAD_INTENT_NONE, .false., .true., .false., .false., ":, :", &
+                    is_allocatable=.true.)
+            else
+                unused = adjoint%add_decl_fields(store, primal%decls(di)%type_name, &
+                    FAD_INTENT_NONE, .false., .true., .false., .false., ":", &
+                    is_allocatable=.true.)
+            end if
+            call reset_reverse_statement(st)
+            st%kind = FAD_ALLOCATE
+            if (primal%decls(di)%is_array) then
+                allocate (st%allocation_args(3))
+                st%allocation_args(2) = adjoint%add_expr(expr_call("size", &
+                    [adjoint%add_expr(expr_var(base))]))
+                st%allocation_args(3) = total
+            else
+                allocate (st%allocation_args(2))
+                st%allocation_args(2) = total
+            end if
+            st%allocation_args(1) = adjoint%add_expr(expr_var(store))
+            unused = adjoint%add_stmt(st)
+        end subroutine declare_store
+
+        logical function written_in_loop(base, except) result(yes)
+            !! Whether a statement of the loop other than `except` writes
+            !! `base`, by assignment or as a call's `out` or `inout` actual.
+            character(len=*), intent(in) :: base
+            integer, intent(in) :: except
+            integer :: m, a
+
+            yes = .false.
+            do m = shape%first, shape%last
+                if (m == except) cycle
+                select case (primal%stmts(m)%kind)
+                case (FAD_ASSIGN)
+                    if (fad_base_name(primal%stmts(m)%target) == base) yes = .true.
+                case (FAD_CALL_STMT)
+                    do a = 1, size(primal%stmts(m)%call_args)
+                        if (call_rule_intent(primal%stmts(m)%target, a) == "in") cycle
+                        if (fad_base_name(emit_expr(primal, &
+                            primal%stmts(m)%call_args(a))) == base) yes = .true.
+                    end do
+                end select
+                if (yes) return
+            end do
+        end function written_in_loop
+
+        subroutine refuse_call(at, why)
+            integer, intent(in) :: at
+            character(len=*), intent(in) :: why
+
+            status%ok = .false.
+            status%message = "reverse mode: the call to '"// &
+                primal%stmts(at)%target//"' at line "// &
+                itoa(primal%stmts(at)%line)//" inside a loop "//why
+        end subroutine refuse_call
+
+    end subroutine prepare_loop_calls
+
+    subroutine emit_loop_call(primal, adjoint, ssa, at, rec, c, status)
+        !! Emit the call at statement `at` of a loop body and store what its
+        !! reverse needs.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(ssa_map_t), intent(in) :: ssa
+        integer, intent(in) :: at, c
+        type(loop_record_t), intent(inout) :: rec
+        type(reverse_status_t), intent(inout) :: status
+        type(fad_stmt_t) :: st
+        type(fad_decl_t) :: d
+        character(len=:), allocatable :: actual
+        integer :: j, di, ignored
+
+        associate (unused => status)
+        end associate
+        call reset_reverse_statement(st)
+        st%kind = FAD_CALL_STMT
+        st%target = primal%stmts(at)%target
+        st%line = primal%stmts(at)%line
+        allocate (st%call_args(size(primal%stmts(at)%call_args)))
+        do j = 1, size(st%call_args)
+            st%call_args(j) = copy_renamed(primal, adjoint, &
+                primal%stmts(at)%call_args(j), ssa)
+            actual = emit_expr(adjoint, st%call_args(j))
+            rec%calls(c)%args(j) = trim(actual)
+            ! A local the call writes has no assignment to declare it.
+            di = primal%decl_index(trim(fad_base_name(actual)))
+            if (di > 0 .and. adjoint%decl_index(trim(actual)) == 0) then
+                if (primal%decls(di)%intent == FAD_INTENT_NONE .and. &
+                    .not. primal%decls(di)%is_parameter) then
+                    call copy_decl(d, primal%decls(di))
+                    d%name = trim(actual)
+                    d%is_result = .false.
+                    ignored = adjoint%add_decl(d)
+                end if
+            end if
+        end do
+        ignored = adjoint%add_stmt(st)
+
+        call reset_reverse_statement(st)
+        st%kind = FAD_ASSIGN
+        st%target = rec%calls(c)%counter
+        st%value = adjoint%add_expr(expr_binop("+", &
+            adjoint%add_expr(expr_var(rec%calls(c)%counter)), &
+            adjoint%add_expr(expr_const("1"))))
+        ignored = adjoint%add_stmt(st)
+        do j = 1, size(rec%calls(c)%snap)
+            if (len_trim(rec%calls(c)%snap(j)) == 0) cycle
+            st%target = snap_target(primal, rec%calls(c)%args(j), &
+                rec%calls(c)%snap(j), rec%calls(c)%counter)
+            st%value = adjoint%add_expr(expr_var(trim(rec%calls(c)%args(j))))
+            ignored = adjoint%add_stmt(st)
+        end do
+    end subroutine emit_loop_call
+
+    recursive subroutine emit_child_loop(primal, adjoint, ssa, at, child, active, &
+            status)
+        !! Emit a loop of another loop's body and keep its forward statements
+        !! for the parent's reverse iteration to run again.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(ssa_map_t), intent(inout) :: ssa
+        integer, intent(in) :: at
+        type(loop_record_t), intent(out) :: child
+        logical, intent(in) :: active(:)
+        type(reverse_status_t), intent(inout) :: status
+        type(loop_shape_t) :: shape
+        integer :: first_stmt
+
+        call analyse_loop(primal, at, shape, active)
+        if (shape%status /= LOOP_OK) then
+            status%ok = .false.
+            status%message = shape%message
+            return
+        end if
+        first_stmt = adjoint%n_stmts + 1
+        call emit_loop_forward(primal, adjoint, ssa, shape, child, status, &
+            active, .true.)
+        if (.not. status%ok) return
+        child%replay = adjoint%stmts(first_stmt:adjoint%n_stmts)
+    end subroutine emit_child_loop
+
+    subroutine restore_call(primal, adjoint, call, outputs_only)
+        !! Put back the stored values of a call's actuals for this iteration.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(call_record_t), intent(in) :: call
+        logical, intent(in) :: outputs_only
+        type(fad_stmt_t) :: st
+        integer :: j, ignored
+
+        do j = 1, size(call%snap)
+            if (len_trim(call%snap(j)) == 0) cycle
+            if (outputs_only .and. call_rule_intent(call%name, j) == "in") cycle
+            call reset_reverse_statement(st)
+            st%kind = FAD_ASSIGN
+            st%target = trim(call%args(j))
+            st%value = snap_value(primal, adjoint, call%args(j), call%snap(j), &
+                call%counter)
+            ignored = adjoint%add_stmt(st)
+        end do
+    end subroutine restore_call
+
+    subroutine emit_loop_call_reverse(primal, adjoint, rec, c, suffix, status)
+        !! The reverse of call `c` of a loop body.
+        !!
+        !! The rule's adjoint statements see every actual as it stood after
+        !! the call. What the call overwrote then goes back to its value on
+        !! entry to the iteration, for the statements before the call.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(loop_record_t), intent(in) :: rec
+        integer, intent(in) :: c
+        character(len=*), intent(in) :: suffix
+        type(reverse_status_t), intent(inout) :: status
+        type(fad_stmt_t) :: st
+        integer :: j, k, ignored
+
+        call restore_call(primal, adjoint, rec%calls(c), .false.)
+        call emit_call_reverse(adjoint, rec%calls(c), suffix, status)
+        if (.not. status%ok) return
+        do j = 1, size(rec%calls(c)%args)
+            if (call_rule_intent(rec%calls(c)%name, j) == "in") cycle
+            do k = 1, rec%n_entry
+                if (trim(rec%entry_var(k)) /= trim(rec%calls(c)%args(j))) cycle
+                call reset_reverse_statement(st)
+                st%kind = FAD_ASSIGN
+                st%target = trim(rec%entry_var(k))
+                st%value = snap_value(primal, adjoint, rec%entry_var(k), &
+                    rec%entry_snap(k), rec%iter_counter)
+                ignored = adjoint%add_stmt(st)
+            end do
+        end do
+        call reset_reverse_statement(st)
+        st%kind = FAD_ASSIGN
+        st%target = rec%calls(c)%counter
+        st%value = adjoint%add_expr(expr_binop("-", &
+            adjoint%add_expr(expr_var(rec%calls(c)%counter)), &
+            adjoint%add_expr(expr_const("1"))))
+        ignored = adjoint%add_stmt(st)
+    end subroutine emit_loop_call_reverse
+
+    logical function var_is_array(primal, var) result(yes)
+        type(fad_proc_t), intent(in) :: primal
+        character(len=*), intent(in) :: var
+        integer :: di
+
+        yes = .false.
+        di = primal%decl_index(fad_base_name(trim(var)))
+        if (di > 0) yes = primal%decls(di)%is_array
+    end function var_is_array
+
+    function snap_target(primal, var, store, counter) result(text)
+        !! The slot of the current iteration in a store, as a target.
+        type(fad_proc_t), intent(in) :: primal
+        character(len=*), intent(in) :: var, store, counter
+        character(len=:), allocatable :: text
+
+        if (var_is_array(primal, var)) then
+            text = trim(store)//"(:, "//trim(counter)//")"
+        else
+            text = trim(store)//"("//trim(counter)//")"
+        end if
+    end function snap_target
+
+    integer function snap_value(primal, adjoint, var, store, counter) result(idx)
+        !! The slot of the current iteration in a store, as an expression.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        character(len=*), intent(in) :: var, store, counter
+        type(fad_expr_t) :: e
+
+        e%kind = FAD_INDEX
+        e%text = trim(store)
+        if (var_is_array(primal, var)) then
+            e%args = [adjoint%add_expr(expr_const(":")), &
+                adjoint%add_expr(expr_var(trim(counter)))]
+        else
+            e%args = [adjoint%add_expr(expr_var(trim(counter)))]
+        end if
+        idx = adjoint%add_expr(e)
+    end function snap_value
+
     subroutine prepare_loop_branches(primal, adjoint, shape, rec, status)
         !! Name the outcome flag of every branch in a loop body, and set up the
         !! outcome tape of those whose condition the reverse sweep cannot
@@ -4455,7 +5066,15 @@ contains
         rec%br_cond = 0
         rec%br_taped = .false.
         b = 0
-        do k = shape%first + 1, shape%last - 1
+        ! The branches of a child loop are the child's own.
+        k = shape%body_first - 1
+        do
+            k = k + 1
+            if (k > shape%body_last) exit
+            if (primal%stmts(k)%kind == FAD_DO) then
+                k = matching_end_do(primal, k)
+                cycle
+            end if
             if (primal%stmts(k)%kind /= FAD_IF) cycle
             b = b + 1
             g = 1
@@ -4888,8 +5507,11 @@ contains
         character(len=:), allocatable :: final_name, shadow_name, target_name
         integer :: i, k, di, ignored, zero, n_tmp, seed_expr, seed_copy
         logical :: component_target, dependent_component
+        character(len=64) :: final_var(64), final_tmp(64)
+        integer :: n_final
 
         dependent_component = index(trim(dependent), "%") > 0
+        n_final = 0
 
         call retarget_move_reverse_records(adjoint, lhs_names, rhs_exprs, n_rec, &
             loops, n_loops, allocations, n_allocations)
@@ -4940,47 +5562,12 @@ contains
             ignored = adjoint%add_stmt(s)
         end do
         do k = 1, n_loops
-            do i = 1, loops(k)%shape%n_accumulators
-                call declare_adjoint(primal, adjoint, ssa, &
-                    trim(loops(k)%accum_names(i)), suffix)
-                s%kind = FAD_ASSIGN
-                s%target = trim(loops(k)%accum_names(i))//suffix
-                s%value = zero
-                ignored = adjoint%add_stmt(s)
-            end do
-            do i = 1, loops(k)%n_carried
-                call declare_adjoint(primal, adjoint, ssa, &
-                    trim(loops(k)%carried_name(i)), suffix)
-                s%kind = FAD_ASSIGN
-                s%target = trim(loops(k)%carried_name(i))//suffix
-                s%value = zero
-                ignored = adjoint%add_stmt(s)
-            end do
-            do i = 1, loops(k)%n_body
-                if (loops(k)%body_is_accum(i)) cycle
-                if (loops(k)%body_sign(i) >= BRANCH_IF) cycle
-                if (loops(k)%body_sign(i) == ELEMENT_TARGET) then
-                    if (.not. adjoint_is_live(primal, ssa, &
-                        target_base(trim(loops(k)%body_lhs(i))), active)) cycle
-                    ! The written array needs an adjoint array of its own,
-                    ! declared as a local unless it is already an argument.
-                    call declare_array_adjoint(primal, adjoint, &
-                        target_base(trim(loops(k)%body_lhs(i))), suffix, zero)
-                    cycle
-                end if
-                if (.not. adjoint_is_live(primal, ssa, &
-                    trim(loops(k)%body_lhs(i)), active)) cycle
-                call declare_adjoint(primal, adjoint, ssa, &
-                    trim(loops(k)%body_lhs(i)), suffix)
-                s%kind = FAD_ASSIGN
-                s%target = trim(loops(k)%body_lhs(i))//suffix
-                s%value = zero
-                ignored = adjoint%add_stmt(s)
-            end do
+            call zero_loop_adjoints(primal, adjoint, ssa, loops(k), suffix, &
+                active, zero, dependent)
         end do
         do k = 1, n_branches
             call zero_branch_adjoints(primal, adjoint, ssa, branches(k), suffix, &
-                active, zero)
+                active, zero, dependent)
         end do
         do k = 1, n_selects
             call zero_select_adjoints(primal, adjoint, ssa, selections(k), &
@@ -5145,6 +5732,7 @@ contains
                 call emit_select_reverse(primal, adjoint, ssa, &
                     selections(order_index(k)), suffix, active, n_tmp, status)
             case (ORDER_LOOP)
+                call save_final_values(loops(order_index(k)))
                 call emit_loop_reverse(primal, adjoint, ssa, &
                     loops(order_index(k)), suffix, &
                     active, n_tmp, status)
@@ -5163,14 +5751,130 @@ contains
         ! the traffic is the single largest win available here.
         if (n_loops == 1 .and. loops(1)%n_carried == 0 .and. &
             loops(1)%n_levels == 1 .and. loops(1)%n_passive == 0 .and. &
+            loops(1)%n_calls == 0 .and. loops(1)%n_children == 0 .and. &
             .not. any(loops(1)%br_taped(1:loops(1)%n_br)) .and. &
             can_fuse(primal, loops(1), dependent)) then
             call fuse_loop(adjoint, loops(1), suffix)
         end if
 
+        ! The reverse loops of calls leave the stored values of their loop
+        ! entry in what the calls overwrote. A dummy gets its final value back.
+        do k = 1, n_final
+            s%kind = FAD_ASSIGN
+            s%target = trim(final_var(k))
+            s%value = adjoint%add_expr(expr_var(trim(final_tmp(k))))
+            ignored = adjoint%add_stmt(s)
+        end do
+
         call append_allocation_cleanup(primal, adjoint, allocations, &
             n_allocations, suffix)
+
+    contains
+
+        subroutine save_final_values(rec)
+            !! Keep the final value of each dummy the reverse loop restores.
+            type(loop_record_t), intent(in) :: rec
+            integer :: c, j
+
+            do j = 1, rec%n_entry
+                call save_one(rec%entry_var(j))
+            end do
+            do c = 1, rec%n_calls
+                do j = 1, size(rec%calls(c)%snap)
+                    if (len_trim(rec%calls(c)%snap(j)) == 0) cycle
+                    call save_one(rec%calls(c)%args(j))
+                end do
+            end do
+        end subroutine save_final_values
+
+        subroutine save_one(var)
+            character(len=*), intent(in) :: var
+            type(fad_decl_t) :: d
+            type(fad_stmt_t) :: st
+            integer :: dj, unused
+
+            if (.not. is_dummy(adjoint, trim(var))) return
+            if (is_known_name(final_var, n_final, trim(var))) return
+            if (n_final >= size(final_var)) return
+            dj = primal%decl_index(trim(var))
+            if (dj == 0) return
+            n_final = n_final + 1
+            final_var(n_final) = trim(var)
+            final_tmp(n_final) = "fad_final"//itoa(n_final)//"_"//trim(var)
+            call copy_decl(d, primal%decls(dj))
+            d%name = trim(final_tmp(n_final))
+            d%intent = FAD_INTENT_NONE
+            d%is_result = .false.
+            d%is_optional = .false.
+            unused = adjoint%add_decl(d)
+            st%kind = FAD_ASSIGN
+            st%target = trim(final_tmp(n_final))
+            st%value = adjoint%add_expr(expr_var(trim(var)))
+            unused = adjoint%add_stmt(st)
+        end subroutine save_one
+
     end subroutine build_reverse_sweep
+
+    recursive subroutine zero_loop_adjoints(primal, adjoint, ssa, rec, suffix, &
+            active, zero, dependent)
+        !! Declare and zero every adjoint a loop, its calls and its child loops
+        !! introduce.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(ssa_map_t), intent(in) :: ssa
+        type(loop_record_t), intent(in) :: rec
+        character(len=*), intent(in) :: suffix, dependent
+        logical, intent(in) :: active(:)
+        integer, intent(in) :: zero
+        type(fad_stmt_t) :: s
+        integer :: i, ignored
+
+        do i = 1, rec%shape%n_accumulators
+            call declare_adjoint(primal, adjoint, ssa, &
+                trim(rec%accum_names(i)), suffix)
+            s%kind = FAD_ASSIGN
+            s%target = trim(rec%accum_names(i))//suffix
+            s%value = zero
+            ignored = adjoint%add_stmt(s)
+        end do
+        do i = 1, rec%n_carried
+            call declare_adjoint(primal, adjoint, ssa, &
+                trim(rec%carried_name(i)), suffix)
+            s%kind = FAD_ASSIGN
+            s%target = trim(rec%carried_name(i))//suffix
+            s%value = zero
+            ignored = adjoint%add_stmt(s)
+        end do
+        do i = 1, rec%n_body
+            if (rec%body_is_accum(i)) cycle
+            if (rec%body_sign(i) >= BRANCH_IF) cycle
+            if (rec%body_sign(i) == ELEMENT_TARGET) then
+                if (.not. adjoint_is_live(primal, ssa, &
+                    target_base(trim(rec%body_lhs(i))), active)) cycle
+                ! The written array needs an adjoint array of its own,
+                ! declared as a local unless it is already an argument.
+                call declare_array_adjoint(primal, adjoint, &
+                    target_base(trim(rec%body_lhs(i))), suffix, zero)
+                cycle
+            end if
+            if (.not. adjoint_is_live(primal, ssa, &
+                trim(rec%body_lhs(i)), active)) cycle
+            call declare_adjoint(primal, adjoint, ssa, &
+                trim(rec%body_lhs(i)), suffix)
+            s%kind = FAD_ASSIGN
+            s%target = trim(rec%body_lhs(i))//suffix
+            s%value = zero
+            ignored = adjoint%add_stmt(s)
+        end do
+        do i = 1, rec%n_calls
+            call zero_call_adjoints(primal, adjoint, ssa, rec%calls(i), suffix, &
+                zero, dependent)
+        end do
+        do i = 1, rec%n_children
+            call zero_loop_adjoints(primal, adjoint, ssa, rec%children(i), &
+                suffix, active, zero, dependent)
+        end do
+    end subroutine zero_loop_adjoints
 
     subroutine retarget_move_reverse_records(adjoint, lhs_names, rhs_exprs, &
             n_rec, loops, n_loops, allocations, n_allocations)
@@ -5706,56 +6410,74 @@ contains
             s%value = adjoint%add_expr(expr_const(line))
             ignored = adjoint%add_stmt(s)
         end do
+        ! The value an `out` actual held before the call influenced nothing,
+        ! so its adjoint is spent.
+        do i = 1, size(rec%args)
+            if (call_rule_intent(rec%name, i) /= "out") cycle
+            if (adjoint%decl_index(trim(rec%args(i))//suffix) == 0) cycle
+            s%kind = FAD_ASSIGN
+            s%target = trim(rec%args(i))//suffix
+            s%value = adjoint%add_expr(expr_const("0.0"//adjoint%real_suffix))
+            ignored = adjoint%add_stmt(s)
+        end do
     end subroutine emit_call_reverse
 
-    subroutine zero_branch_adjoints(primal, adjoint, ssa, rec, suffix, active, &
-            zero)
+    recursive subroutine zero_branch_adjoints(primal, adjoint, ssa, rec, suffix, &
+            active, zero, dependent)
         !! Declare and zero every adjoint a branch introduces.
         type(fad_proc_t), intent(in) :: primal
         type(fad_proc_t), intent(inout) :: adjoint
         type(ssa_map_t), intent(in) :: ssa
         type(branch_record_t), intent(in) :: rec
-        character(len=*), intent(in) :: suffix
+        character(len=*), intent(in) :: suffix, dependent
         logical, intent(in) :: active(:)
         integer, intent(in) :: zero
-        type(fad_stmt_t) :: s
-        integer :: i, ignored
+        integer :: i
 
         do i = 1, rec%n_then
-            if (.not. adjoint_is_live(primal, ssa, rec%then_lhs(i), active)) cycle
-            call declare_adjoint(primal, adjoint, ssa, trim(rec%then_lhs(i)), suffix)
-            s%kind = FAD_ASSIGN
-            s%target = trim(rec%then_lhs(i))//suffix
-            s%value = zero
-            ignored = adjoint%add_stmt(s)
+            call zero_one(rec%then_lhs(i))
         end do
         do i = 1, rec%n_else
-            if (.not. adjoint_is_live(primal, ssa, rec%else_lhs(i), active)) cycle
-            call declare_adjoint(primal, adjoint, ssa, trim(rec%else_lhs(i)), suffix)
-            s%kind = FAD_ASSIGN
-            s%target = trim(rec%else_lhs(i))//suffix
-            s%value = zero
-            ignored = adjoint%add_stmt(s)
+            call zero_one(rec%else_lhs(i))
         end do
         do i = 1, rec%n_merge
-            if (.not. adjoint_is_live(primal, ssa, rec%merge_name(i), active)) cycle
-            call declare_adjoint(primal, adjoint, ssa, trim(rec%merge_name(i)), &
-                suffix)
+            call zero_one(rec%merge_name(i))
+        end do
+        do i = 1, rec%n_sub
+            call zero_branch_adjoints(primal, adjoint, ssa, rec%sub(i), suffix, &
+                active, zero, dependent)
+        end do
+        do i = 1, rec%n_calls
+            call zero_call_adjoints(primal, adjoint, ssa, rec%calls(i), suffix, &
+                zero, dependent)
+        end do
+
+    contains
+
+        subroutine zero_one(name)
+            character(len=*), intent(in) :: name
+            type(fad_stmt_t) :: s
+            integer :: ignored
+
+            if (.not. adjoint_is_live(primal, ssa, name, active)) return
+            call declare_adjoint(primal, adjoint, ssa, trim(name), suffix)
             s%kind = FAD_ASSIGN
-            s%target = trim(rec%merge_name(i))//suffix
+            s%target = trim(name)//suffix
             s%value = zero
             ignored = adjoint%add_stmt(s)
-        end do
+        end subroutine zero_one
+
     end subroutine zero_branch_adjoints
 
-    subroutine emit_branch_reverse(primal, adjoint, ssa, rec, suffix, active, &
-            n_tmp, status)
+    recursive subroutine emit_branch_reverse(primal, adjoint, ssa, rec, suffix, &
+            active, n_tmp, status)
         !! The adjoint of one if/else.
         !!
         !! The condition is re-evaluated, not recorded: its operands are SSA
         !! values from before the branch, so they still hold what the forward
         !! sweep tested. The reverse sweep then takes the same arm, pushes the
-        !! merge adjoint into that arm's final value, and unwinds the arm.
+        !! merge adjoint into that arm's final value, and unwinds the arm,
+        !! nested branches and calls included.
         type(fad_proc_t), intent(in) :: primal
         type(fad_proc_t), intent(inout) :: adjoint
         type(ssa_map_t), intent(in) :: ssa
@@ -5765,55 +6487,76 @@ contains
         integer, intent(inout) :: n_tmp
         type(reverse_status_t), intent(inout) :: status
         type(fad_stmt_t) :: s
-        integer :: i, ignored, seed_expr, lhs
+        integer :: ignored
 
         s%kind = FAD_IF
         s%value = rec%cond
         ignored = adjoint%add_stmt(s)
-
-        do i = 1, rec%n_merge
-            if (.not. adjoint_is_live(primal, ssa, rec%merge_from_then(i), &
-                active)) cycle
-            s%kind = FAD_ASSIGN
-            s%target = trim(rec%merge_from_then(i))//suffix
-            lhs = adjoint%add_expr(expr_var(trim(rec%merge_from_then(i))//suffix))
-            seed_expr = adjoint%add_expr(expr_var(trim(rec%merge_name(i))//suffix))
-            s%value = fad_add(adjoint, lhs, seed_expr)
-            ignored = adjoint%add_stmt(s)
-        end do
-        do i = rec%n_then, 1, -1
-            if (.not. adjoint_is_live(primal, ssa, rec%then_lhs(i), active)) cycle
-            seed_expr = adjoint%add_expr(expr_var(trim(rec%then_lhs(i))//suffix))
-            call accumulate(primal, adjoint, rec%then_rhs(i), seed_expr, ssa, &
-                suffix, active, n_tmp, status)
-            if (.not. status%ok) return
-        end do
-
+        call unwind(.true.)
+        if (.not. status%ok) return
         s%kind = FAD_ELSE
         s%value = 0
         ignored = adjoint%add_stmt(s)
-
-        do i = 1, rec%n_merge
-            if (.not. adjoint_is_live(primal, ssa, rec%merge_from_else(i), &
-                active)) cycle
-            s%kind = FAD_ASSIGN
-            s%target = trim(rec%merge_from_else(i))//suffix
-            lhs = adjoint%add_expr(expr_var(trim(rec%merge_from_else(i))//suffix))
-            seed_expr = adjoint%add_expr(expr_var(trim(rec%merge_name(i))//suffix))
-            s%value = fad_add(adjoint, lhs, seed_expr)
-            ignored = adjoint%add_stmt(s)
-        end do
-        do i = rec%n_else, 1, -1
-            if (.not. adjoint_is_live(primal, ssa, rec%else_lhs(i), active)) cycle
-            seed_expr = adjoint%add_expr(expr_var(trim(rec%else_lhs(i))//suffix))
-            call accumulate(primal, adjoint, rec%else_rhs(i), seed_expr, ssa, &
-                suffix, active, n_tmp, status)
-            if (.not. status%ok) return
-        end do
-
+        call unwind(.false.)
+        if (.not. status%ok) return
         s%kind = FAD_END_IF
         s%value = 0
         ignored = adjoint%add_stmt(s)
+
+    contains
+
+        subroutine unwind(in_then)
+            logical, intent(in) :: in_then
+            character(len=64) :: from
+            integer :: i, ref, kind, n, lhs, seed_expr, unused
+
+            do i = 1, rec%n_merge
+                if (in_then) then
+                    from = rec%merge_from_then(i)
+                else
+                    from = rec%merge_from_else(i)
+                end if
+                if (.not. adjoint_is_live(primal, ssa, from, active)) cycle
+                s%kind = FAD_ASSIGN
+                s%target = trim(from)//suffix
+                lhs = adjoint%add_expr(expr_var(trim(from)//suffix))
+                seed_expr = adjoint%add_expr(expr_var(trim(rec%merge_name(i))//suffix))
+                s%value = fad_add(adjoint, lhs, seed_expr)
+                unused = adjoint%add_stmt(s)
+            end do
+            n = rec%n_else_items
+            if (in_then) n = rec%n_then_items
+            do i = n, 1, -1
+                if (in_then) then
+                    kind = rec%then_kind(i)
+                    ref = rec%then_ref(i)
+                else
+                    kind = rec%else_kind(i)
+                    ref = rec%else_ref(i)
+                end if
+                select case (kind)
+                case (ARM_ASSIGN)
+                    if (in_then) then
+                        from = rec%then_lhs(ref)
+                        lhs = rec%then_rhs(ref)
+                    else
+                        from = rec%else_lhs(ref)
+                        lhs = rec%else_rhs(ref)
+                    end if
+                    if (.not. adjoint_is_live(primal, ssa, from, active)) cycle
+                    seed_expr = adjoint%add_expr(expr_var(trim(from)//suffix))
+                    call accumulate(primal, adjoint, lhs, seed_expr, ssa, &
+                        suffix, active, n_tmp, status)
+                case (ARM_BRANCH)
+                    call emit_branch_reverse(primal, adjoint, ssa, rec%sub(ref), &
+                        suffix, active, n_tmp, status)
+                case (ARM_CALL)
+                    call emit_call_reverse(adjoint, rec%calls(ref), suffix, status)
+                end select
+                if (.not. status%ok) return
+            end do
+        end subroutine unwind
+
     end subroutine emit_branch_reverse
 
     subroutine zero_select_adjoints(primal, adjoint, ssa, rec, suffix, active, &
@@ -6541,7 +7284,10 @@ contains
         ! The rest of the tail, in order, minus what was hoisted or dropped.
         do i = rec%end_do_stmt + 1, adjoint%n_stmts
             if (i >= rev_do .and. i <= rev_end) cycle
-            if (is_adjoint_setup(adjoint%stmts(i), suffix)) cycle
+            ! Only the setup before the adjoint loop was hoisted. Adjoint
+            ! statements after it, such as the reverse of what preceded the
+            ! primal loop, stay in order.
+            if (i < rev_do .and. is_adjoint_setup(adjoint%stmts(i), suffix)) cycle
             n_new = n_new + 1
             fused(n_new) = adjoint%stmts(i)
         end do
@@ -6632,8 +7378,8 @@ contains
         yes = text(len(text) - len(tail) + 1:) == tail
     end function ends_with
 
-    subroutine emit_loop_reverse(primal, adjoint, ssa, rec, suffix, active, &
-            n_tmp, status)
+    recursive subroutine emit_loop_reverse(primal, adjoint, ssa, rec, suffix, &
+            active, n_tmp, status)
         !! The adjoint of one reduction loop.
         !!
         !! Emitted in **ascending** index order on purpose. The accumulator's
@@ -6658,7 +7404,7 @@ contains
         ! entry to the loop and reads stored branch outcomes from the start. A
         ! descending one restores the state from its tape and reads the
         ! outcomes back from the end.
-        ascending = rec%n_carried == 0
+        ascending = rec%n_carried == 0 .and. rec%n_calls == 0
         if (ascending) then
             do i = 1, rec%n_passive
                 s%kind = FAD_ASSIGN
@@ -6685,7 +7431,7 @@ contains
             ! backwards. A linear recurrence propagates its adjoint through a
             ! constant coefficient, and a tape of per-iteration temporaries is
             ! indexed rather than ordered, so neither constrains direction.
-            if (rec%n_carried > 0) then
+            if (.not. ascending) then
                 s%lo = rec%nest_hi(i)
                 s%hi = rec%nest_lo(i)
                 s%step = adjoint%add_expr(expr_const("-1"))
@@ -6719,6 +7465,17 @@ contains
             end do
         end if
 
+        ! What the calls overwrite goes back to its value on entry to the
+        ! iteration.
+        do i = 1, rec%n_entry
+            call reset_reverse_statement(s)
+            s%kind = FAD_ASSIGN
+            s%target = trim(rec%entry_var(i))
+            s%value = snap_value(primal, adjoint, rec%entry_var(i), &
+                rec%entry_snap(i), rec%iter_counter)
+            ignored = adjoint%add_stmt(s)
+        end do
+
         ! Recompute the per-iteration temporaries rather than storing them.
         ! An array-element write is not recomputed: its value is still in the
         ! array, and rewriting it would be pure waste.
@@ -6727,6 +7484,20 @@ contains
             if (rec%body_sign(i) == ELEMENT_TARGET) cycle
             if (rec%body_sign(i) == CARRIED_TARGET) cycle
             select case (rec%body_sign(i))
+            case (CALL_TARGET)
+                ! The call is not run again: its results come from the store.
+                call restore_call(primal, adjoint, rec%calls(rec%body_rhs(i)), &
+                    .true.)
+                cycle
+            case (CHILD_LOOP)
+                block
+                    integer :: r
+                    do r = 1, size(rec%children(rec%body_rhs(i))%replay)
+                        ignored = adjoint%add_stmt( &
+                            rec%children(rec%body_rhs(i))%replay(r))
+                    end do
+                end block
+                cycle
             case (BRANCH_IF)
                 call emit_branch_outcome(adjoint, rec, rec%body_rhs(i), ascending)
                 cycle
@@ -6805,6 +7576,16 @@ contains
                 s%value = 0
                 ignored = adjoint%add_stmt(s)
                 cycle
+            case (CALL_TARGET)
+                call emit_loop_call_reverse(primal, adjoint, rec, &
+                    rec%body_rhs(i), suffix, status)
+                if (.not. status%ok) return
+                cycle
+            case (CHILD_LOOP)
+                call emit_loop_reverse(primal, adjoint, ssa, &
+                    rec%children(rec%body_rhs(i)), suffix, active, n_tmp, status)
+                if (.not. status%ok) return
+                cycle
             end select
             if (rec%body_is_accum(i)) then
                 seed_expr = adjoint%add_expr( &
@@ -6843,6 +7624,15 @@ contains
             end if
         end do
 
+        if (rec%n_calls > 0) then
+            s%kind = FAD_ASSIGN
+            s%target = rec%iter_counter
+            s%value = adjoint%add_expr(expr_binop("-", &
+                adjoint%add_expr(expr_var(rec%iter_counter)), &
+                adjoint%add_expr(expr_const("1"))))
+            ignored = adjoint%add_stmt(s)
+        end if
+
         do i = 1, rec%n_levels
             s%kind = FAD_END_DO
             s%value = 0
@@ -6851,20 +7641,41 @@ contains
 
         ! What the carrier holds after the reverse loop is the adjoint of the
         ! value the loop was entered with, so pass it to that value's own name.
+        ! Clearing the carrier matters when the loop runs again, as the child
+        ! of another loop.
         do i = 1, rec%n_carried
             if (trim(rec%carried_in(i)) == trim(rec%carried_name(i))) cycle
-            s%kind = FAD_ASSIGN
-            s%target = trim(rec%carried_in(i))//suffix
-            block
-                integer :: lhs_e, rhs_e
-                lhs_e = adjoint%add_expr( &
-                    expr_var(trim(rec%carried_in(i))//suffix))
-                rhs_e = adjoint%add_expr( &
-                    expr_var(trim(rec%carried_name(i))//suffix))
-                s%value = fad_add(adjoint, lhs_e, rhs_e)
-            end block
-            ignored = adjoint%add_stmt(s)
+            call hand_over(trim(rec%carried_name(i)), trim(rec%carried_in(i)))
         end do
+        ! The same holds for an accumulator and the value it started from.
+        do i = 1, rec%shape%n_accumulators
+            if (trim(rec%accum_in(i)) == trim(rec%accum_names(i))) cycle
+            if (adjoint%decl_index(trim(rec%accum_names(i))//suffix) == 0) cycle
+            if (.not. adjoint_is_live(primal, ssa, trim(rec%accum_in(i)), active)) &
+                cycle
+            call hand_over(trim(rec%accum_names(i)), trim(rec%accum_in(i)))
+        end do
+
+    contains
+
+        subroutine hand_over(from, to)
+            character(len=*), intent(in) :: from, to
+            type(fad_stmt_t) :: h
+            integer :: lhs_e, rhs_e, unused
+
+            ! Nothing reads an adjoint that was never declared.
+            if (adjoint%decl_index(to//suffix) == 0) return
+            h%kind = FAD_ASSIGN
+            h%target = to//suffix
+            lhs_e = adjoint%add_expr(expr_var(to//suffix))
+            rhs_e = adjoint%add_expr(expr_var(from//suffix))
+            h%value = fad_add(adjoint, lhs_e, rhs_e)
+            unused = adjoint%add_stmt(h)
+            h%target = from//suffix
+            h%value = adjoint%add_expr(expr_const("0.0"//adjoint%real_suffix))
+            unused = adjoint%add_stmt(h)
+        end subroutine hand_over
+
     end subroutine emit_loop_reverse
 
     subroutine emit_branch_outcome(adjoint, rec, b, ascending)

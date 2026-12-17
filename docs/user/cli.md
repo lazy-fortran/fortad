@@ -73,12 +73,14 @@ infers:
 | `--verbose` | inferred forms | print the inferred names |
 | `--roundtrip` | standalone | same as `check` |
 | `--rule spec` | derivative modes | scalar rule `NAME:partial;partial` |
-| `--call-rule spec` | derivative modes | statement rule `NAME:n_args:tangent;...\|adjoint;...` |
+| `--call-rule spec` | derivative modes | statement rule `NAME:intents:tangent;...\|adjoint;...`, intents as `in,in,out` or an argument count |
 | `-o`, `--output path` | all | output file |
 | `--version`, `-h`, `--help` | standalone | version or help |
 
 - Values are separate arguments: `--mode reverse`, not `--mode=reverse`.
 - Quote rule specifications, because `$`, `;` and `|` are shell syntax.
+- A call inside a loop needs the intent form of `--call-rule`, for example
+  `'solve:in,in,in,in,in,in,out,inout:call solve_tangent(...)|call solve_adjoint(...)'`.
 - One input file. Two existing paths are rejected as ambiguous.
 - `all` rejects `--output`, `--name` and `--module`.
 - `check` re-emits one procedure. It does not show that a compiler accepts the

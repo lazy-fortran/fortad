@@ -237,7 +237,8 @@ contains
     end subroutine op_usage
 
     subroutine register_call_rule(spec, stat)
-        !! Register one `NAME:n_args:tangents|adjoints` call rule.
+        !! Register one `NAME:n_args:tangents|adjoints` or
+        !! `NAME:intent,...:tangents|adjoints` call rule.
         use, intrinsic :: iso_fortran_env, only: error_unit
         use fortad, only: fad_add_call_rule
         character(len=*), intent(in) :: spec
@@ -256,23 +257,29 @@ contains
         bar = index(spec, "|")
         if (c1 <= 1 .or. c2 == 0 .or. bar == 0) then
             write (error_unit, '(a)') "fortad: a call rule reads "// &
-                "NAME:n_args:tangent;...|adjoint;..., got: "//trim(spec)
+                "NAME:n_args:tangent;...|adjoint;... or "// &
+                "NAME:in,out,...:tangent;...|adjoint;..., got: "//trim(spec)
             stat = 1
             return
         end if
         c2 = c1 + c2
-        read (spec(c1 + 1:c2 - 1), *, iostat=ios) n_args
-        if (ios /= 0) then
-            write (error_unit, '(a)') "fortad: a call rule needs an argument "// &
-                "count, got: "//trim(spec(c1 + 1:c2 - 1))
-            stat = 1
-            return
-        end if
-
         call split_lines(spec(c2 + 1:bar - 1), tangent, n_t, MAX_LINES)
         call split_lines(spec(bar + 1:), adjoint, n_a, MAX_LINES)
-        call fad_add_call_rule(trim(spec(:c1 - 1)), n_args, tangent(:n_t), &
-            adjoint(:n_a), stat)
+        read (spec(c1 + 1:c2 - 1), *, iostat=ios) n_args
+        if (ios == 0) then
+            call fad_add_call_rule(trim(spec(:c1 - 1)), n_args, tangent(:n_t), &
+                adjoint(:n_a), stat)
+        else
+            ! An intent list such as `in,in,out,inout` in place of the count.
+            call fad_add_call_rule(trim(spec(:c1 - 1)), tangent=tangent(:n_t), &
+                adjoint=adjoint(:n_a), stat=stat, intents=spec(c1 + 1:c2 - 1))
+            if (stat == 3) then
+                write (error_unit, '(a)') "fortad: a call rule needs an argument "// &
+                    "count or one intent in, out or inout per argument, got: "// &
+                    trim(spec(c1 + 1:c2 - 1))
+                return
+            end if
+        end if
         if (stat /= 0) write (error_unit, '(a)') &
             "fortad: could not register the call rule for "//trim(spec(:c1 - 1))
     end subroutine register_call_rule
@@ -818,7 +825,8 @@ contains
             case ("--call-rule")
                 ! The derivative of a subroutine call, as statements rather
                 ! than partials, because a subroutine has no single result.
-                ! Written NAME:n_args:tangent;tangent|adjoint;adjoint over
+                ! Written NAME:n_args:tangent;tangent|adjoint;adjoint, or with
+                ! NAME:in,out,inout,...: in place of the count, over
                 ! $k for the k-th actual, $kd for its tangent and $kb for its
                 ! adjoint. Enzyme spells the same thing as a custom rule.
                 if (check_syntax) then

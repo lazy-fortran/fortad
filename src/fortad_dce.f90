@@ -247,9 +247,11 @@ contains
             if (then_empty .and. else_empty) then
                 keep(i:end_at) = .false.
                 changed = .true.
-            else if (else_at > 0 .and. else_empty .and. keep(else_at)) then
-                keep(else_at) = .false.
-                changed = .true.
+            else if (else_at > 0 .and. else_empty) then
+                if (keep(else_at)) then
+                    keep(else_at) = .false.
+                    changed = .true.
+                end if
             end if
         end do
     end subroutine drop_empty_branches
