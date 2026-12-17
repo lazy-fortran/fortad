@@ -6,6 +6,7 @@ module fortad_call_boundaries
         call_arguments_query_t, query_call_arguments, declaration_query_t, &
         query_declaration
     use fortad_lower_types, only: lower_status_t
+    use fortad_registry, only: call_rule_has
     implicit none
     private
 
@@ -117,6 +118,9 @@ contains
             return
         end select
         if (len_trim(name) == 0) return
+        ! A registered rule replaces the call, so the body next door is never
+        ! differentiated and its argument mapping does not matter.
+        if (call_rule_has(name)) return
         do i = 1, arena%size
             if (.not. arena%has_node_at(i)) cycle
             if (trim(arena%entries(i)%node_type) /= "function_def" .and. &
