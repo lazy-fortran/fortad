@@ -4,7 +4,10 @@ Use the [issue tracker](https://github.com/lazy-fortran/fortad/issues) for defec
 and proposed extensions. A report should include the input procedure, the command,
 the compiler version, and the expected derivative or diagnostic.
 
-Build and run the native test suite with `fo check`. A plain `fo` also runs lint
+Build and run the native test suite with `fo check`. Procedures on a call
+cycle carry `recursive`, because gfortran does not make them recursive by
+default. CI runs the tests with `-fcheck=recursion`, and so can you:
+`FORTAD_CLI=<built fortad> fpm test --flag "-g -fcheck=recursion"`. A plain `fo` also runs lint
 and formatting checks. Dependencies are pinned in `fpm.toml`; a dependency change
 must be checked with the transformation and generated-code oracles.
 

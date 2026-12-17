@@ -6511,7 +6511,7 @@ contains
 
     contains
 
-        subroutine unwind(in_then)
+        recursive subroutine unwind(in_then)
             logical, intent(in) :: in_then
             character(len=64) :: from
             integer :: i, ref, kind, n, lhs, seed_expr, unused
