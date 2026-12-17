@@ -13,6 +13,7 @@ $ fortad hvp kernel.f90              # HVP, writes kernel_hvp.f90
 $ fortad all kernel.f90              # JVP and VJP, two files
 $ fortad check kernel.f90            # parse and re-emit, no derivative
 $ fortad vjp kernel.f90 x,y          # explicit inputs, writes to standard output
+$ fortad op kernel.f90 --output kernel_op.f90   # operation for Python frameworks
 ```
 
 ```text
@@ -21,13 +22,15 @@ fortad jvp|vjp|hvp FILE [NAMES] [OPTIONS]
 fortad jvp|vjp|hvp NAMES [OPTIONS] FILE
 fortad all FILE [NAMES]
 fortad check [--proc NAME] [--output PATH] FILE
+fortad op FILE [--proc NAME] [--op-version V] [--output PATH]
 fortad --indep NAMES [OPTIONS] FILE
 fortad [PRODUCT] --head 'NAME(arg1 arg2)' [OPTIONS] FILE
 ```
 
 JVP is the Jacobian-vector product (forward mode), VJP the vector-Jacobian
 product (reverse mode) and HVP the Hessian-vector product
-(forward-over-reverse).
+(forward-over-reverse). `op` writes the subroutine with its JVP, VJP and C
+entry points for JAX, PyTorch and Warp, see [Call from Python](python.html).
 
 ## Inferred names
 

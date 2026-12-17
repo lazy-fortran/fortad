@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fortad"
+version = "0.2.0"
+description = "Call fortad operations from JAX, PyTorch and NVIDIA Warp with exact derivatives"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+jax = ["jax"]
+torch = ["torch"]
+warp = ["warp-lang"]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["fortad"]

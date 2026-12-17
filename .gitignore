@@ -10,3 +10,4 @@ build-*/
 # Nothing third-party belongs in this repository at all.
 build/
 .provenance/
+__pycache__/

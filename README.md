@@ -39,10 +39,18 @@ writes `rosenbrock_vjp.f90` with the reverse-mode routine
 `rosenbrock_vjp(x, f, f_b, x_b)`. With the seed `f_b = 1` it returns the
 gradient `x_b = (-215.6, -88.0)` at `x = (-1.2, 1.0)`.
 
+## From JAX, PyTorch and Warp
+
+`fortad op rosenbrock.f90` writes the procedure with its JVP, VJP and C entry
+points. Built into a shared library, the Python package in `python/` loads it
+as a function of JAX, PyTorch or NVIDIA Warp whose gradient is fortad's VJP.
+See [Call from Python](https://lazy-fortran.github.io/fortad/page/user/python.html).
+
 ## Guides
 
 - [User guide](https://lazy-fortran.github.io/fortad/page/user/index.html):
-  getting started, derivative products, command line, supported Fortran
+  getting started, derivative products, calls from Python, command line,
+  supported Fortran
 - [Developer guide](https://lazy-fortran.github.io/fortad/page/developer/index.html):
   build, test, architecture, contributing
 - [API reference](https://lazy-fortran.github.io/fortad/module/fortad.html):
