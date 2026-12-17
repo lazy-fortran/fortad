@@ -6,6 +6,7 @@
 It checks, with random directions, that the JVP matches central finite
 differences of the value, that the adjoint identity
 <w, J v> = <J^T w, v> holds, and that no call modifies its arguments.
+Fixed inputs keep their value: their tangent is zero.
 """
 import numpy as np
 
@@ -16,7 +17,8 @@ def check_operation(op, inputs, ints=None, *, step=1e-6, fd_rtol=1e-6,
     rng = np.random.default_rng(seed)
     inputs = [np.array(x, dtype=np.float64) for x in inputs]
     saved = [x.copy() for x in inputs]
-    tangents = [rng.standard_normal(x.shape) for x in inputs]
+    tangents = [rng.standard_normal(x.shape) if d else np.zeros(x.shape)
+                for x, d in zip(inputs, op.differentiable())]
     outputs, output_tangents = op.jvp(inputs, tangents, ints)
     cotangents = [rng.standard_normal(o.shape) for o in outputs]
     cotangents_saved = [c.copy() for c in cotangents]
@@ -32,7 +34,7 @@ def check_operation(op, inputs, ints=None, *, step=1e-6, fd_rtol=1e-6,
         assert np.array_equal(o, v), f"{op.name}: jvp and value differ in {a.name}"
 
     lhs = sum(float(np.vdot(c, t)) for c, t in zip(cotangents, output_tangents))
-    rhs = sum(float(np.vdot(a, t)) for a, t in zip(adjoints, tangents))
+    rhs = sum(float(np.vdot(a, t)) for a, t in zip(adjoints, tangents) if a is not None)
     adjoint_error = abs(lhs - rhs)/max(1.0, abs(lhs))
     assert adjoint_error <= adjoint_rtol, \
         f"{op.name}: adjoint identity off by {adjoint_error:.3e} ({lhs} vs {rhs})"

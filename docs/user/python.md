@@ -100,6 +100,10 @@ lines over the same entry points.
   only on failure. A nonzero status raises the matching exception, a subclass
   of `fortad.OperationError`. With `on_error="nan"` the call returns NaN
   instead, for optimisers that try bad steps.
+- **Fixed inputs** have no derivative, for example a boundary from which
+  the operation builds a mesh. Their tangent is zero, `vjp` returns None for
+  them, `check_operation` keeps them constant, and a gradient with respect to
+  one is an error in all three frameworks.
 - **Not supported:** forward mode in JAX (`jax.jvp`, `jacfwd`) through the
   custom VJP; GPU arrays; `intent(inout)` arguments.
 
@@ -162,3 +166,8 @@ end
 
 An operation with a status argument also lists `status <name>`. The entry
 points then return its code and write a message.
+
+A hand-written operation marks an input without derivative with
+`fixed <name>` after its `in` line. Its tangent and cotangent slots stay in
+the argument lists: the JVP returns code 4 when the tangent is nonzero, and
+the VJP writes zeros into the cotangent slot, which fortad never returns.

@@ -6,7 +6,7 @@ field: b(i,j) = s a(i,j)^2, e = s^2, with a declared a(n, m)
 import numpy as np
 import pytest
 
-from fortad import OperationError
+from fortad import DerivativeUnavailable, OperationError
 from fortad.testing import check_operation
 
 RTOL = 1e-13
@@ -268,3 +268,51 @@ def test_status_in_frameworks(library):
         with pytest.raises(fortad.InvalidInput):
             fortad.warp.function(checked)(xw)
     assert len(tape.launches) == 0
+
+
+def test_fixed_input(library):
+    scaled = library.op("scaled")
+    assert scaled.fixed == {"c"} and scaled.differentiable() == [False, True]
+    c, x = 1.0 + np.arange(5.0), np.linspace(0.5, 1.5, 5)
+    errors = check_operation(scaled, [c, x])
+    assert errors["adjoint"] < 1e-12 and errors["finite_difference"] < 1e-6
+    _, (dy,) = scaled.jvp((c, x), (None, np.ones(5)))
+    np.testing.assert_allclose(dy, 2*c*x, rtol=RTOL)
+    with pytest.raises(DerivativeUnavailable, match="fixed"):
+        scaled.jvp((c, x), (np.ones(5), np.ones(5)))
+    cb, xb = scaled.vjp((c, x), (np.ones(5),))
+    assert cb is None
+    np.testing.assert_allclose(xb, 2*c*x, rtol=RTOL)
+
+
+def test_fixed_input_frameworks(library):
+    c0, x0 = 1.0 + np.arange(5.0), np.linspace(0.5, 1.5, 5)
+    want = 2*c0*x0
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+    import fortad.jax
+    f = fortad.jax.function(library.op("scaled"))
+    grad = jax.jit(jax.grad(lambda c, x: f(c, x).sum(), argnums=1))(c0, x0)
+    np.testing.assert_allclose(grad, want, rtol=RTOL)
+    with pytest.raises(Exception):
+        jax.grad(lambda c, x: f(c, x).sum(), argnums=0)(c0, x0)
+    torch = pytest.importorskip("torch")
+    import fortad.torch
+    g = fortad.torch.function(library.op("scaled"))
+    x = torch.tensor(x0, requires_grad=True)
+    g(torch.tensor(c0), x).sum().backward()
+    np.testing.assert_allclose(x.grad.numpy(), want, rtol=RTOL)
+    with pytest.raises(DerivativeUnavailable):
+        g(torch.tensor(c0, requires_grad=True), x)
+    wp = pytest.importorskip("warp")
+    wp.config.quiet = True
+    import fortad.warp
+    h = fortad.warp.function(library.op("scaled"))
+    c = wp.array(c0, dtype=wp.float64, device="cpu")
+    x = wp.array(x0, dtype=wp.float64, device="cpu", requires_grad=True)
+    with wp.Tape() as tape:
+        y = h(c, x)
+    tape.backward(grads={y: wp.array(np.ones(5), dtype=wp.float64, device="cpu")})
+    np.testing.assert_allclose(x.grad.numpy(), want, rtol=RTOL)
+    with pytest.raises(DerivativeUnavailable):
+        h(wp.array(c0, dtype=wp.float64, device="cpu", requires_grad=True), x)
