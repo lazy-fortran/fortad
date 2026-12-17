@@ -47,7 +47,7 @@ def check_operation(op, inputs, ints=None, *, step=1e-6, fd_rtol=1e-6,
     minus = op.value([x - h*t for x, t in zip(inputs, tangents)], ints)
     fd_error = 0.0
     for p, m, t, a in zip(plus, minus, output_tangents, op.outputs):
-        if a.name in op.fixed_outputs:
+        if a.name in op.fixed_outputs or t.size == 0:
             continue
         fd = (p - m)/(2*h)
         error = float(np.max(np.abs(fd - t))/max(1.0, float(np.max(np.abs(t)))))
