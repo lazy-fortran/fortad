@@ -4396,7 +4396,8 @@ contains
                 suffix, active, zero)
         end do
         do k = 1, n_calls
-            call zero_call_adjoints(primal, adjoint, ssa, calls(k), suffix, zero)
+            call zero_call_adjoints(primal, adjoint, ssa, calls(k), suffix, zero, &
+                dependent)
         end do
         call zero_component_adjoints(primal, adjoint, active, suffix, zero, &
             active_paths, dependent)
@@ -5047,14 +5048,16 @@ contains
         end do
     end subroutine refuse_active_nested_polymorphic_component
 
-    subroutine zero_call_adjoints(primal, adjoint, ssa, rec, suffix, zero)
-        !! Declare and clear adjoints for the arguments of an opaque call.
+    subroutine zero_call_adjoints(primal, adjoint, ssa, rec, suffix, zero, dependent)
+        !! Declare and clear adjoints for the arguments of an opaque call. The
+        !! dependent's adjoint is the incoming seed and stays.
         type(fad_proc_t), intent(in) :: primal
         type(fad_proc_t), intent(inout) :: adjoint
         type(ssa_map_t), intent(in) :: ssa
         type(call_record_t), intent(in) :: rec
         character(len=*), intent(in) :: suffix
         integer, intent(in) :: zero
+        character(len=*), intent(in) :: dependent
         type(fad_stmt_t) :: s
         integer :: i, di, ignored
 
@@ -5062,6 +5065,7 @@ contains
             di = primal%decl_index(trim(rec%args(i)))
             if (di == 0) cycle
             if (.not. is_real_type(primal%decls(di))) cycle
+            if (fad_base_name(trim(rec%args(i))) == fad_base_name(trim(dependent))) cycle
             call declare_adjoint(primal, adjoint, ssa, trim(rec%args(i)), suffix)
             s%kind = FAD_ASSIGN
             s%target = trim(rec%args(i))//suffix
