@@ -38,7 +38,8 @@ module fortad_reverse
         call_rule_substitute
     use fortad_emit, only: emit_expr
     use fortad_reverse_loop, only: loop_shape_t, analyse_loop, LOOP_OK, &
-        split_accumulation, target_base
+        split_accumulation, target_base, branch_bounds, stmt_reads, &
+        is_passive_type
     implicit none
     private
 
@@ -101,6 +102,18 @@ module fortad_reverse
         integer :: n_carried = 0
         !> How many carried variables actually got a tape.
         integer :: n_taped_carried = 0
+        !> Integer and logical carried state, the copy of its value on entry
+        !> to the loop and its last version in the body.
+        character(len=64), allocatable :: passive_name(:), passive_in(:)
+        character(len=64), allocatable :: passive_last(:)
+        integer :: n_passive = 0
+        !> One entry per `if` in the body: the logical holding its outcome in
+        !> the reverse sweep, the renamed condition, and whether the outcome
+        !> is stored in `<flag>_tape`, counted by `<flag>_n`.
+        character(len=64), allocatable :: br_flag(:)
+        integer, allocatable :: br_cond(:)
+        logical, allocatable :: br_taped(:)
+        integer :: n_br = 0
     end type loop_record_t
 
     !> Marker in `body_sign` for an array-element target, distinguishing it
@@ -109,6 +122,12 @@ module fortad_reverse
 
     !> Marker for a loop-carried variable whose per-iteration value is taped.
     integer, parameter :: CARRIED_TARGET = 3
+
+    !> Markers in `body_sign` for the `if`, `else` and `end if` of a branch;
+    !> `body_rhs` then holds the branch's index in the loop record.
+    integer, parameter :: BRANCH_IF = 4
+    integer, parameter :: BRANCH_ELSE = 5
+    integer, parameter :: BRANCH_END = 6
 
     integer, parameter :: ORDER_STMT = 1
     integer, parameter :: ORDER_LOOP = 2
@@ -160,6 +179,18 @@ module fortad_reverse
         integer :: n_merge = 0
     end type branch_record_t
 
+    type :: branch_frame_t
+        !! An open `if` while a loop body is emitted.
+        integer :: id = 0
+        logical :: in_else = .false.
+        !> SSA names current before the `if`.
+        character(len=64), allocatable :: saved(:)
+        !> Variables an arm assigns that are read after the branch, and the
+        !> name each arm copies its last version into.
+        character(len=64), allocatable :: merge_var(:), merge_name(:)
+        integer :: n_merge = 0
+    end type branch_frame_t
+
     type :: select_arm_record_t
         !! One dynamic-type guard and the SSA assignments in that arm.
         integer :: kind = 0
@@ -189,6 +220,11 @@ module fortad_reverse
         character(len=256), allocatable :: component_snapshots(:)
         integer :: n_components = 0
         integer :: n = 0
+        !> Integer or logical output dummies that nothing reads except call
+        !> actuals, such as a status code. They keep their own name, so every
+        !> store, including one by a rule routine in the reverse sweep,
+        !> reaches the caller.
+        logical, allocatable :: pinned(:)
     end type ssa_map_t
 
 contains
@@ -214,8 +250,9 @@ contains
         type(allocation_record_t), allocatable :: allocations(:)
         integer, allocatable :: order_kind(:), order_index(:)
         integer :: n_rec, n_loops, n_branches, n_selects, n_calls
-        integer :: n_allocations, n_order
+        integer :: n_allocations, n_order, n_status
         logical :: complex_path, projection_path
+        type(fad_decl_t), allocatable :: status_decls(:)
 
         status%ok = .true.
         suffix = "_b"
@@ -286,6 +323,17 @@ contains
         end do
 
         call build_signature(primal, adjoint, spec, dependent, suffix, active)
+        ! The forward sweep declares every assignment target as a local.
+        ! A status output keeps its name, so its dummy declaration is put back.
+        allocate (status_decls(max(1, primal%n_decls)))
+        n_status = 0
+        do i = 1, primal%n_decls
+            if (.not. is_status_output(primal, i)) cycle
+            di = adjoint%decl_index(primal%decls(i)%name)
+            if (di == 0) cycle
+            n_status = n_status + 1
+            call copy_decl(status_decls(n_status), adjoint%decls(di))
+        end do
         call build_forward_sweep(primal, adjoint, ssa, lhs_names, rhs_exprs, &
             is_element, &
             n_rec, loops, n_loops, branches, n_branches, &
@@ -295,6 +343,9 @@ contains
             order_kind, order_index, n_order, active, suffix, &
             status)
         if (.not. status%ok) return
+        do i = 1, n_status
+            di = adjoint%add_decl(status_decls(i))
+        end do
         allocate (ssa%active_paths(size(active_paths)))
         ssa%active_paths = active_paths
         call build_reverse_sweep(primal, adjoint, ssa, lhs_names, rhs_exprs, &
@@ -347,6 +398,9 @@ contains
         n_out = 0
         last_out = 0
         do i = 1, primal%n_decls
+            ! An integer or logical output such as a status code has no
+            ! derivative, so it cannot be the dependent.
+            if (is_passive_type(primal%decls(i)%type_name)) cycle
             if (primal%decls(i)%intent == FAD_INTENT_OUT) then
                 n_out = n_out + 1
                 last_out = i
@@ -3894,7 +3948,8 @@ contains
         type(fad_decl_t) :: d
         character(len=:), allocatable :: fresh, incoming, current
         character(len=64), allocatable :: carried_entry(:)
-        integer :: i, k, di, ignored
+        type(branch_frame_t), allocatable :: frames(:)
+        integer :: i, k, di, ignored, depth, n_opened
 
         rec%shape = shape
         rec%var = primal%stmts(shape%first)%target
@@ -3957,6 +4012,41 @@ contains
             ignored = adjoint%add_decl(d)
         end do
 
+        ! Integer state carried across iterations keeps its loop-entry value
+        ! in an SSA copy, from which the reverse sweep replays it.
+        allocate (rec%passive_name(max(1, shape%n_passive)))
+        allocate (rec%passive_in(max(1, shape%n_passive)))
+        allocate (rec%passive_last(max(1, shape%n_passive)))
+        rec%n_passive = shape%n_passive
+        do k = 1, shape%n_passive
+            di = primal%decl_index(trim(shape%passive(k)))
+            call ssa_lookup(ssa, trim(shape%passive(k)), incoming)
+            call ssa_fresh(ssa, trim(shape%passive(k)), fresh)
+            call copy_decl(d, primal%decls(di))
+            d%name = fresh
+            d%intent = FAD_INTENT_NONE
+            d%is_result = .false.
+            d%is_optional = .false.
+            ignored = adjoint%add_decl(d)
+            s%kind = FAD_ASSIGN
+            s%target = fresh
+            s%value = adjoint%add_expr(expr_var(incoming))
+            ignored = adjoint%add_stmt(s)
+            if (adjoint%decl_index(trim(shape%passive(k))) == 0) then
+                call copy_decl(d, primal%decls(di))
+                d%intent = FAD_INTENT_NONE
+                d%is_result = .false.
+                d%is_optional = .false.
+                ignored = adjoint%add_decl(d)
+            end if
+            s%target = trim(shape%passive(k))
+            s%value = adjoint%add_expr(expr_var(fresh))
+            ignored = adjoint%add_stmt(s)
+            call ssa_set(ssa, trim(shape%passive(k)), trim(shape%passive(k)))
+            rec%passive_name(k) = trim(shape%passive(k))
+            rec%passive_in(k) = fresh
+        end do
+
         ! A taped loop needs one array per carried variable, sized from the
         ! loop bounds. The tape is the price of a recurrence that cannot be
         ! recomputed; everything else in this module exists to avoid paying it.
@@ -3972,6 +4062,9 @@ contains
         ! in a nest are already refused for the same reason; temporaries have
         ! the cheaper way out of being recomputed, so take it.
         rec%taped = shape%n_carried > shape%n_linear
+        ! A reverse loop that runs backwards cannot replay integer state from
+        ! the loop entry, so that state is stored per iteration.
+        if (shape%n_carried > 0 .and. shape%n_passive > 0) rec%taped = .true.
         if (shape%n_headers > 1) then
             rec%taped = .false.
         else if (.not. rec%taped) then
@@ -4004,6 +4097,18 @@ contains
                         trim(shape%temporaries(k)))) cycle
                     call copy_decl(d, primal%decls(di))
                     d%name = trim(shape%temporaries(k))//"_tape"
+                    d%intent = FAD_INTENT_NONE
+                    d%is_result = .false.
+                    d%is_optional = .false.
+                    d%is_array = .true.
+                    d%dims = "("//hi_text//") - ("//lo_text//") + 1"
+                    ignored = adjoint%add_decl(d)
+                end do
+                do k = 1, shape%n_passive
+                    if (shape%n_carried == 0) exit
+                    di = primal%decl_index(trim(shape%passive(k)))
+                    call copy_decl(d, primal%decls(di))
+                    d%name = trim(shape%passive(k))//"_tape"
                     d%intent = FAD_INTENT_NONE
                     d%is_result = .false.
                     d%is_optional = .false.
@@ -4092,6 +4197,9 @@ contains
             end associate
         end do
 
+        call prepare_loop_branches(primal, adjoint, shape, rec, status)
+        if (.not. status%ok) return
+
         do k = 1, rec%n_levels
             s%kind = FAD_DO
             s%target = trim(rec%nest_var(k))
@@ -4107,6 +4215,13 @@ contains
 
         ! Store each carried value as it enters the iteration.
         if (rec%taped) then
+            do k = 1, shape%n_passive
+                if (adjoint%decl_index(trim(shape%passive(k))//"_tape") == 0) cycle
+                s%kind = FAD_ASSIGN
+                s%target = trim(shape%passive(k))//"_tape("//rec%tape_index//")"
+                s%value = adjoint%add_expr(expr_var(trim(shape%passive(k))))
+                ignored = adjoint%add_stmt(s)
+            end do
             do k = 1, shape%n_carried
                 if (adjoint%decl_index(trim(shape%carried(k))//"_tape") == 0) cycle
                 s%kind = FAD_ASSIGN
@@ -4123,13 +4238,36 @@ contains
         allocate (rec%body_is_accum(64*(shape%last - shape%first) + 64))
         allocate (rec%body_sign(64*(shape%last - shape%first) + 64))
         rec%n_body = 0
+        allocate (frames(max(1, shape%n_branches)))
+        depth = 0
+        n_opened = 0
 
         do i = shape%first + 1, shape%last - 1
-            if (primal%stmts(i)%kind /= FAD_ASSIGN) cycle
+            select case (primal%stmts(i)%kind)
+            case (FAD_IF)
+                depth = depth + 1
+                n_opened = n_opened + 1
+                frames(depth)%id = n_opened
+                call open_loop_branch(primal, adjoint, ssa, shape, rec, i, &
+                    frames(depth))
+                cycle
+            case (FAD_ELSE)
+                call switch_loop_branch(adjoint, ssa, rec, frames(depth))
+                cycle
+            case (FAD_END_IF)
+                call close_loop_branch(adjoint, ssa, rec, frames(depth))
+                depth = depth - 1
+                cycle
+            case (FAD_ASSIGN)
+                continue
+            case default
+                cycle
+            end select
             s%kind = FAD_ASSIGN
             s%value = copy_renamed(primal, adjoint, primal%stmts(i)%value, ssa)
             if (is_known_name(shape%carried, shape%n_carried, &
-                primal%stmts(i)%target)) then
+                primal%stmts(i)%target) .or. is_known_name(shape%passive, &
+                shape%n_passive, primal%stmts(i)%target)) then
                 call ssa_fresh(ssa, primal%stmts(i)%target, fresh)
                 block
                     integer :: cdi
@@ -4144,7 +4282,8 @@ contains
                     ignored = adjoint%add_decl(cd)
                 end block
             else if (index(primal%stmts(i)%target, "(") > 0) then
-                fresh = primal%stmts(i)%target
+                ! The subscript may read a counter that has an SSA version.
+                fresh = renamed_target(primal%stmts(i)%target, ssa)
                 ! An element target is not renamed, so its array still needs a
                 ! declaration in the generated procedure when it was a local.
                 block
@@ -4258,6 +4397,16 @@ contains
             end if
         end do
 
+        do k = 1, shape%n_passive
+            call ssa_lookup(ssa, trim(shape%passive(k)), current)
+            rec%passive_last(k) = current
+            s%kind = FAD_ASSIGN
+            s%target = trim(shape%passive(k))
+            s%value = adjoint%add_expr(expr_var(current))
+            ignored = adjoint%add_stmt(s)
+            call ssa_set(ssa, trim(shape%passive(k)), trim(shape%passive(k)))
+        end do
+
         ! Carry each recurrence's final in-body value into the next iteration.
         allocate (rec%carried_name(max(1, shape%n_carried)))
         allocate (rec%carried_last(max(1, shape%n_carried)))
@@ -4285,6 +4434,418 @@ contains
             rec%end_do_stmt = adjoint%add_stmt(s)
         end do
     end subroutine emit_loop_forward
+
+    subroutine prepare_loop_branches(primal, adjoint, shape, rec, status)
+        !! Name the outcome flag of every branch in a loop body, and set up the
+        !! outcome tape of those whose condition the reverse sweep cannot
+        !! evaluate again.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(loop_shape_t), intent(in) :: shape
+        type(loop_record_t), intent(inout) :: rec
+        type(reverse_status_t), intent(inout) :: status
+        type(fad_stmt_t) :: s
+        character(len=:), allocatable :: flag
+        integer :: k, b, g, ignored, level, outer, size_expr
+
+        rec%n_br = shape%n_branches
+        allocate (rec%br_flag(max(1, rec%n_br)), rec%br_cond(max(1, rec%n_br)))
+        allocate (rec%br_taped(max(1, rec%n_br)))
+        rec%br_flag = ""
+        rec%br_cond = 0
+        rec%br_taped = .false.
+        b = 0
+        do k = shape%first + 1, shape%last - 1
+            if (primal%stmts(k)%kind /= FAD_IF) cycle
+            b = b + 1
+            g = 1
+            do while (adjoint%decl_index("fad_br"//itoa(g)) > 0)
+                g = g + 1
+            end do
+            flag = "fad_br"//itoa(g)
+            rec%br_flag(b) = flag
+            ignored = adjoint%add_decl_fields(flag, "logical", FAD_INTENT_NONE, &
+                .false., .false., .false., .false., "")
+            rec%br_taped(b) = branch_needs_tape(primal, shape, k)
+            if (.not. rec%br_taped(b)) cycle
+
+            ! The tape holds one outcome per innermost iteration, so its size is
+            ! the product of the trip counts, known before the nest only when no
+            ! inner bound depends on an outer index.
+            do level = 2, rec%n_levels
+                do outer = 1, level - 1
+                    if (stmt_reads(primal, shape%header_stmt(level), &
+                        trim(rec%nest_var(outer)))) then
+                        status%ok = .false.
+                        status%message = "reverse mode: the branch at line "// &
+                            itoa(primal%stmts(k)%line)//" needs its outcome "// &
+                            "stored, and the bounds of its loop nest depend on "// &
+                            "an outer index; not supported"
+                        return
+                    end if
+                end do
+            end do
+            size_expr = trip_count_expr(adjoint, rec, 1)
+            do level = 2, rec%n_levels
+                size_expr = adjoint%add_expr(expr_binop("*", size_expr, &
+                    trip_count_expr(adjoint, rec, level)))
+            end do
+            ignored = adjoint%add_decl_fields(flag//"_tape", "logical", &
+                FAD_INTENT_NONE, .false., .true., .false., .false., ":", &
+                is_allocatable=.true.)
+            ignored = adjoint%add_decl_fields(flag//"_n", "integer", &
+                FAD_INTENT_NONE, .false., .false., .false., .false., "")
+            call reset_reverse_statement(s)
+            s%kind = FAD_ALLOCATE
+            allocate (s%allocation_args(2))
+            s%allocation_args(1) = adjoint%add_expr(expr_var(flag//"_tape"))
+            s%allocation_args(2) = size_expr
+            ignored = adjoint%add_stmt(s)
+            call reset_reverse_statement(s)
+            s%kind = FAD_ASSIGN
+            s%target = flag//"_n"
+            s%value = adjoint%add_expr(expr_const("0"))
+            ignored = adjoint%add_stmt(s)
+        end do
+    end subroutine prepare_loop_branches
+
+    integer function trip_count_expr(adjoint, rec, level) result(idx)
+        !! `max(0, (hi - lo + step)/step)` for one level of a nest.
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(loop_record_t), intent(in) :: rec
+        integer, intent(in) :: level
+        integer :: span, zero
+
+        span = adjoint%add_expr(expr_binop("-", rec%nest_hi(level), &
+            rec%nest_lo(level)))
+        if (rec%nest_step(level) /= 0) then
+            span = adjoint%add_expr(expr_binop("+", span, rec%nest_step(level)))
+            span = adjoint%add_expr(expr_binop("/", span, rec%nest_step(level)))
+        else
+            span = adjoint%add_expr(expr_binop("+", span, &
+                adjoint%add_expr(expr_const("1"))))
+        end if
+        zero = adjoint%add_expr(expr_const("0"))
+        idx = adjoint%add_expr(expr_call("max", [zero, span]))
+    end function trip_count_expr
+
+    logical function branch_needs_tape(primal, shape, at) result(yes)
+        !! Whether the reverse sweep must read the outcome of the `if` at
+        !! statement `at` from a tape instead of evaluating it again.
+        !!
+        !! The reverse iteration recomputes the loop index, the temporaries and
+        !! the integer state of the body, and it restores taped recurrences.
+        !! A condition built from those, from values set before the loop that
+        !! keep their SSA name, and from arrays nothing writes from the loop on
+        !! has the same value in both sweeps. An accumulator, an untaped linear
+        !! recurrence, an array written in or after the loop, or a temporary
+        !! derived from any of them does not.
+        type(fad_proc_t), intent(in) :: primal
+        type(loop_shape_t), intent(in) :: shape
+        integer, intent(in) :: at
+        character(len=64), allocatable :: unsafe(:)
+        character(len=:), allocatable :: base
+        integer :: n, k, j
+
+        allocate (unsafe(2*primal%n_stmts + shape%n_accumulators + &
+            shape%n_linear + 8))
+        n = 0
+        do k = 1, shape%n_accumulators
+            call add_unsafe(trim(shape%accumulators(k)))
+        end do
+        do k = 1, shape%n_linear
+            call add_unsafe(trim(shape%linear(k)))
+        end do
+        do k = shape%first, primal%n_stmts
+            select case (primal%stmts(k)%kind)
+            case (FAD_ASSIGN)
+                if (.not. allocated(primal%stmts(k)%target)) cycle
+                base = fad_base_name(primal%stmts(k)%target)
+                if (index(primal%stmts(k)%target, "(") > 0) then
+                    call add_unsafe(base)
+                else if (primal%decl_index(base) > 0) then
+                    if (primal%decls(primal%decl_index(base))%is_array) &
+                        call add_unsafe(base)
+                end if
+            case (FAD_CALL_STMT, FAD_MOVE_ALLOC)
+                if (.not. allocated(primal%stmts(k)%call_args)) cycle
+                do j = 1, size(primal%stmts(k)%call_args)
+                    call add_unsafe(fad_base_name(emit_expr(primal, &
+                        primal%stmts(k)%call_args(j))))
+                end do
+            case (FAD_ALLOCATE, FAD_DEALLOCATE)
+                if (.not. allocated(primal%stmts(k)%allocation_args)) cycle
+                call add_unsafe(fad_base_name(emit_expr(primal, &
+                    primal%stmts(k)%allocation_args(1))))
+            end select
+        end do
+        ! Temporaries computed earlier in the iteration from unsafe values.
+        do k = shape%first + 1, at - 1
+            if (primal%stmts(k)%kind /= FAD_ASSIGN) cycle
+            if (index(primal%stmts(k)%target, "(") > 0) cycle
+            do j = 1, n
+                if (stmt_reads(primal, k, trim(unsafe(j)))) then
+                    call add_unsafe(trim(primal%stmts(k)%target))
+                    exit
+                end if
+            end do
+        end do
+
+        yes = .false.
+        do j = 1, n
+            if (stmt_reads(primal, at, trim(unsafe(j)))) then
+                yes = .true.
+                return
+            end if
+        end do
+
+    contains
+
+        subroutine add_unsafe(name)
+            character(len=*), intent(in) :: name
+            integer :: di
+
+            if (len_trim(name) == 0) return
+            ! Nothing can change an intent(in) dummy.
+            di = primal%decl_index(name)
+            if (di > 0) then
+                if (primal%decls(di)%intent == FAD_INTENT_IN) return
+            end if
+            if (is_known_name(unsafe, n, name)) return
+            if (n >= size(unsafe)) return
+            n = n + 1
+            unsafe(n) = name
+        end subroutine add_unsafe
+
+    end function branch_needs_tape
+
+    subroutine open_loop_branch(primal, adjoint, ssa, shape, rec, at, frame)
+        !! Emit the `if` of a branch in a loop body and fix its merge names.
+        !!
+        !! A variable that an arm assigns and that is read after the branch
+        !! needs one name for the value after the join. Each arm copies its
+        !! last version into it, the phi node of SSA. The name is reserved
+        !! here so that neither arm can reuse its version number.
+        type(fad_proc_t), intent(in) :: primal
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(ssa_map_t), intent(inout) :: ssa
+        type(loop_shape_t), intent(in) :: shape
+        type(loop_record_t), intent(inout) :: rec
+        integer, intent(in) :: at
+        type(branch_frame_t), intent(inout) :: frame
+        type(fad_stmt_t) :: s
+        type(fad_decl_t) :: d
+        character(len=:), allocatable :: flag, name, merged
+        integer :: b, k, j, di, ignored, else_at, end_at, counter
+        logical :: needed
+
+        b = frame%id
+        flag = trim(rec%br_flag(b))
+        rec%br_cond(b) = copy_renamed(primal, adjoint, primal%stmts(at)%value, ssa)
+        call reset_reverse_statement(s)
+        if (rec%br_taped(b)) then
+            s%kind = FAD_ASSIGN
+            s%target = flag//"_n"
+            s%value = adjoint%add_expr(expr_binop("+", &
+                adjoint%add_expr(expr_var(flag//"_n")), &
+                adjoint%add_expr(expr_const("1"))))
+            ignored = adjoint%add_stmt(s)
+            counter = adjoint%add_expr(expr_var(flag//"_n"))
+            s%target = flag//"_tape("//flag//"_n)"
+            s%value = rec%br_cond(b)
+            ignored = adjoint%add_stmt(s)
+            call reset_reverse_statement(s)
+            s%kind = FAD_IF
+            s%value = index_expr(adjoint, flag//"_tape", counter)
+        else
+            s%kind = FAD_IF
+            s%value = rec%br_cond(b)
+        end if
+        ignored = adjoint%add_stmt(s)
+        call add_body_record(rec, flag, b, BRANCH_IF)
+
+        frame%in_else = .false.
+        frame%saved = ssa%current
+        call branch_bounds(primal, at, else_at, end_at)
+        if (allocated(frame%merge_var)) deallocate (frame%merge_var)
+        if (allocated(frame%merge_name)) deallocate (frame%merge_name)
+        allocate (frame%merge_var(max(1, end_at - at)))
+        allocate (frame%merge_name(max(1, end_at - at)))
+        frame%n_merge = 0
+        do k = at + 1, end_at - 1
+            if (primal%stmts(k)%kind /= FAD_ASSIGN) cycle
+            name = trim(primal%stmts(k)%target)
+            if (index(name, "(") > 0 .or. index(name, "%") > 0) cycle
+            if (is_known_name(shape%accumulators, shape%n_accumulators, name)) cycle
+            if (is_known_name(frame%merge_var, frame%n_merge, name)) cycle
+            di = primal%decl_index(name)
+            if (di == 0) cycle
+            needed = is_known_name(shape%carried, shape%n_carried, name) .or. &
+                is_known_name(shape%passive, shape%n_passive, name)
+            do j = end_at + 1, primal%n_stmts
+                if (needed) exit
+                if (j == shape%last) cycle
+                needed = stmt_reads(primal, j, name)
+            end do
+            if (.not. needed) cycle
+            call ssa_fresh(ssa, name, merged)
+            ! A status output has one name on every path.
+            if (merged == name) cycle
+            call ssa_set(ssa, name, trim(frame%saved(ssa_slot(ssa, name))))
+            call copy_decl(d, primal%decls(di))
+            d%name = merged
+            d%intent = FAD_INTENT_NONE
+            d%is_result = .false.
+            d%is_optional = .false.
+            ignored = adjoint%add_decl(d)
+            frame%n_merge = frame%n_merge + 1
+            frame%merge_var(frame%n_merge) = name
+            frame%merge_name(frame%n_merge) = merged
+        end do
+    end subroutine open_loop_branch
+
+    subroutine merge_arm(adjoint, ssa, rec, frame)
+        !! Copy the arm's last version of each merged variable into its
+        !! post-branch name.
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(ssa_map_t), intent(in) :: ssa
+        type(loop_record_t), intent(inout) :: rec
+        type(branch_frame_t), intent(in) :: frame
+        type(fad_stmt_t) :: s
+        character(len=:), allocatable :: from
+        integer :: k, ignored
+
+        do k = 1, frame%n_merge
+            call ssa_lookup(ssa, trim(frame%merge_var(k)), from)
+            call reset_reverse_statement(s)
+            s%kind = FAD_ASSIGN
+            s%target = trim(frame%merge_name(k))
+            s%value = adjoint%add_expr(expr_var(from))
+            ignored = adjoint%add_stmt(s)
+            call add_body_record(rec, trim(frame%merge_name(k)), s%value, 0)
+        end do
+    end subroutine merge_arm
+
+    subroutine switch_loop_branch(adjoint, ssa, rec, frame)
+        !! Close the `then` arm and open the `else` arm.
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(ssa_map_t), intent(inout) :: ssa
+        type(loop_record_t), intent(inout) :: rec
+        type(branch_frame_t), intent(inout) :: frame
+        type(fad_stmt_t) :: s
+        integer :: ignored
+
+        call merge_arm(adjoint, ssa, rec, frame)
+        call reset_reverse_statement(s)
+        s%kind = FAD_ELSE
+        ignored = adjoint%add_stmt(s)
+        call add_body_record(rec, trim(rec%br_flag(frame%id)), frame%id, &
+            BRANCH_ELSE)
+        ssa%current = frame%saved
+        frame%in_else = .true.
+    end subroutine switch_loop_branch
+
+    subroutine close_loop_branch(adjoint, ssa, rec, frame)
+        !! Close a branch. It always gets an `else` arm, where the merge
+        !! copies of variables only the `then` arm assigns go.
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(ssa_map_t), intent(inout) :: ssa
+        type(loop_record_t), intent(inout) :: rec
+        type(branch_frame_t), intent(inout) :: frame
+        type(fad_stmt_t) :: s
+        integer :: k, ignored
+
+        if (.not. frame%in_else) call switch_loop_branch(adjoint, ssa, rec, frame)
+        call merge_arm(adjoint, ssa, rec, frame)
+        call reset_reverse_statement(s)
+        s%kind = FAD_END_IF
+        ignored = adjoint%add_stmt(s)
+        call add_body_record(rec, trim(rec%br_flag(frame%id)), frame%id, &
+            BRANCH_END)
+        do k = 1, frame%n_merge
+            call ssa_set(ssa, trim(frame%merge_var(k)), trim(frame%merge_name(k)))
+        end do
+    end subroutine close_loop_branch
+
+    subroutine add_body_record(rec, lhs, rhs, sign)
+        type(loop_record_t), intent(inout) :: rec
+        character(len=*), intent(in) :: lhs
+        integer, intent(in) :: rhs, sign
+
+        rec%n_body = rec%n_body + 1
+        rec%body_lhs(rec%n_body) = lhs
+        rec%body_rhs(rec%n_body) = rhs
+        rec%body_sign(rec%n_body) = sign
+        rec%body_is_accum(rec%n_body) = .false.
+    end subroutine add_body_record
+
+    integer function index_expr(adjoint, array, subscript) result(idx)
+        !! `array(subscript)` as an expression.
+        type(fad_proc_t), intent(inout) :: adjoint
+        character(len=*), intent(in) :: array
+        integer, intent(in) :: subscript
+        type(fad_expr_t) :: e
+
+        e%kind = FAD_INDEX
+        e%text = array
+        e%args = [subscript]
+        idx = adjoint%add_expr(e)
+    end function index_expr
+
+    integer function ssa_slot(ssa, name) result(slot)
+        !! Position of `name` in the SSA map.
+        type(ssa_map_t), intent(in) :: ssa
+        character(len=*), intent(in) :: name
+
+        do slot = 1, ssa%n
+            if (trim(ssa%base(slot)) == name) return
+        end do
+        slot = 0
+    end function ssa_slot
+
+    function renamed_target(target, ssa) result(out)
+        !! An element target with each name in its subscript replaced by its
+        !! current SSA version.
+        character(len=*), intent(in) :: target
+        type(ssa_map_t), intent(in) :: ssa
+        character(len=:), allocatable :: out, current
+        integer :: pos, start, par
+        character(len=*), parameter :: letters = &
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        character(len=*), parameter :: ident = letters//"0123456789_"
+
+        par = index(target, "(")
+        if (par == 0) then
+            out = target
+            return
+        end if
+        out = target(1:par)
+        pos = par + 1
+        do while (pos <= len(target))
+            if (index(letters, target(pos:pos)) > 0 .and. &
+                index(ident//".%", target(pos - 1:pos - 1)) == 0) then
+                start = pos
+                do while (pos < len(target))
+                    if (index(ident, target(pos + 1:pos + 1)) == 0) exit
+                    pos = pos + 1
+                end do
+                call ssa_lookup(ssa, target(start:pos), current)
+                out = out//current
+            else if (index(ident, target(pos:pos)) > 0) then
+                ! A number, the exponent of a literal such as `1.0d0` or a
+                ! component name stays as written.
+                start = pos
+                do while (pos < len(target))
+                    if (index(ident, target(pos + 1:pos + 1)) == 0) exit
+                    pos = pos + 1
+                end do
+                out = out//target(start:pos)
+            else
+                out = out//target(pos:pos)
+            end if
+            pos = pos + 1
+        end do
+    end function renamed_target
 
     subroutine build_reverse_sweep(primal, adjoint, ssa, lhs_names, rhs_exprs, &
             is_element, &
@@ -4342,6 +4903,20 @@ contains
                 ignored = adjoint%add_stmt(s)
             end if
         end if
+        ! Every other output dummy of the generated routine, an inactive one
+        ! too, returns its final value.
+        do i = 1, primal%n_decls
+            if (primal%decls(i)%intent /= FAD_INTENT_OUT .and. &
+                primal%decls(i)%intent /= FAD_INTENT_INOUT) cycle
+            if (primal%decls(i)%name == dependent) cycle
+            if (.not. is_dummy(adjoint, primal%decls(i)%name)) cycle
+            call ssa_lookup(ssa, primal%decls(i)%name, final_name)
+            if (final_name == primal%decls(i)%name) cycle
+            s%kind = FAD_ASSIGN
+            s%target = primal%decls(i)%name
+            s%value = adjoint%add_expr(expr_var(final_name))
+            ignored = adjoint%add_stmt(s)
+        end do
 
         ! Zero every adjoint before anything accumulates into it.
         zero = adjoint%add_expr(expr_const("0.0"//adjoint%real_suffix))
@@ -4383,13 +4958,18 @@ contains
             end do
             do i = 1, loops(k)%n_body
                 if (loops(k)%body_is_accum(i)) cycle
+                if (loops(k)%body_sign(i) >= BRANCH_IF) cycle
                 if (loops(k)%body_sign(i) == ELEMENT_TARGET) then
+                    if (.not. adjoint_is_live(primal, ssa, &
+                        target_base(trim(loops(k)%body_lhs(i))), active)) cycle
                     ! The written array needs an adjoint array of its own,
                     ! declared as a local unless it is already an argument.
                     call declare_array_adjoint(primal, adjoint, &
                         target_base(trim(loops(k)%body_lhs(i))), suffix, zero)
                     cycle
                 end if
+                if (.not. adjoint_is_live(primal, ssa, &
+                    trim(loops(k)%body_lhs(i)), active)) cycle
                 call declare_adjoint(primal, adjoint, ssa, &
                     trim(loops(k)%body_lhs(i)), suffix)
                 s%kind = FAD_ASSIGN
@@ -4458,6 +5038,13 @@ contains
                     cycle
                 end if
                 if (is_element(i)) then
+                    ! An integer or logical array has no adjoint to scatter.
+                    if (index(trim(lhs_names(i)), "%") == 0) then
+                        di = primal%decl_index(fad_base_name(trim(lhs_names(i))))
+                        if (di > 0) then
+                            if (is_passive_type(primal%decls(di)%type_name)) cycle
+                        end if
+                    end if
                     call emit_source_component_adjoint_for_target(primal, adjoint, &
                         lhs_names(i), suffix, allocations, n_allocations)
                     ! The adjoint of `point(1) = e` is the same element of the
@@ -4575,7 +5162,8 @@ contains
         ! bandwidth, not arithmetic, is what bounds these kernels, so halving
         ! the traffic is the single largest win available here.
         if (n_loops == 1 .and. loops(1)%n_carried == 0 .and. &
-            loops(1)%n_levels == 1 .and. &
+            loops(1)%n_levels == 1 .and. loops(1)%n_passive == 0 .and. &
+            .not. any(loops(1)%br_taped(1:loops(1)%n_br)) .and. &
             can_fuse(primal, loops(1), dependent)) then
             call fuse_loop(adjoint, loops(1), suffix)
         end if
@@ -6064,6 +6652,28 @@ contains
         type(reverse_status_t), intent(inout) :: status
         type(fad_stmt_t) :: s
         integer :: i, ignored, seed_expr, carried_seed
+        logical :: ascending
+
+        ! An ascending reverse loop replays integer state from its value on
+        ! entry to the loop and reads stored branch outcomes from the start. A
+        ! descending one restores the state from its tape and reads the
+        ! outcomes back from the end.
+        ascending = rec%n_carried == 0
+        if (ascending) then
+            do i = 1, rec%n_passive
+                s%kind = FAD_ASSIGN
+                s%target = trim(rec%passive_name(i))
+                s%value = adjoint%add_expr(expr_var(trim(rec%passive_in(i))))
+                ignored = adjoint%add_stmt(s)
+            end do
+            do i = 1, rec%n_br
+                if (.not. rec%br_taped(i)) cycle
+                s%kind = FAD_ASSIGN
+                s%target = trim(rec%br_flag(i))//"_n"
+                s%value = adjoint%add_expr(expr_const("0"))
+                ignored = adjoint%add_stmt(s)
+            end do
+        end if
 
         ! A taped loop must run backwards: the carried variable's adjoint
         ! flows from later iterations to earlier ones, which is exactly the
@@ -6090,6 +6700,15 @@ contains
         ! Restore each carried value as it was on entry to this iteration, so
         ! the body can be recomputed exactly as the forward sweep ran it.
         if (rec%taped) then
+            do i = 1, rec%n_passive
+                if (adjoint%decl_index(trim(rec%passive_name(i))//"_tape") == 0) &
+                    cycle
+                s%kind = FAD_ASSIGN
+                s%target = trim(rec%passive_name(i))
+                s%value = adjoint%add_expr(expr_var( &
+                    trim(rec%passive_name(i))//"_tape("//rec%tape_index//")"))
+                ignored = adjoint%add_stmt(s)
+            end do
             do i = 1, rec%n_carried
                 if (adjoint%decl_index(trim(rec%carried_name(i))//"_tape") == 0) cycle
                 s%kind = FAD_ASSIGN
@@ -6107,6 +6726,21 @@ contains
             if (rec%body_is_accum(i)) cycle
             if (rec%body_sign(i) == ELEMENT_TARGET) cycle
             if (rec%body_sign(i) == CARRIED_TARGET) cycle
+            select case (rec%body_sign(i))
+            case (BRANCH_IF)
+                call emit_branch_outcome(adjoint, rec, rec%body_rhs(i), ascending)
+                cycle
+            case (BRANCH_ELSE)
+                s%kind = FAD_ELSE
+                s%value = 0
+                ignored = adjoint%add_stmt(s)
+                cycle
+            case (BRANCH_END)
+                s%kind = FAD_END_IF
+                s%value = 0
+                ignored = adjoint%add_stmt(s)
+                cycle
+            end select
             s%kind = FAD_ASSIGN
             s%target = trim(rec%body_lhs(i))
             if (rec%taped .and. &
@@ -6118,6 +6752,15 @@ contains
             end if
             ignored = adjoint%add_stmt(s)
         end do
+
+        if (ascending) then
+            do i = 1, rec%n_passive
+                s%kind = FAD_ASSIGN
+                s%target = trim(rec%passive_name(i))
+                s%value = adjoint%add_expr(expr_var(trim(rec%passive_last(i))))
+                ignored = adjoint%add_stmt(s)
+            end do
+        end if
 
         ! The adjoint arriving from the next iteration belongs to this
         ! iteration's final version, so hand it over and clear the carrier.
@@ -6144,6 +6787,25 @@ contains
         ! the accumulation that reads it, so the accumulation has to be
         ! processed first, which reverse program order gives for free.
         do i = rec%n_body, 1, -1
+            ! Walking backwards meets the `else` arm first.
+            select case (rec%body_sign(i))
+            case (BRANCH_END)
+                s%kind = FAD_IF
+                s%value = adjoint%add_expr(expr_unop(".not.", &
+                    adjoint%add_expr(expr_var(trim(rec%body_lhs(i))))))
+                ignored = adjoint%add_stmt(s)
+                cycle
+            case (BRANCH_ELSE)
+                s%kind = FAD_ELSE
+                s%value = 0
+                ignored = adjoint%add_stmt(s)
+                cycle
+            case (BRANCH_IF)
+                s%kind = FAD_END_IF
+                s%value = 0
+                ignored = adjoint%add_stmt(s)
+                cycle
+            end select
             if (rec%body_is_accum(i)) then
                 seed_expr = adjoint%add_expr( &
                     expr_var(trim(rec%body_lhs(i))//suffix))
@@ -6153,6 +6815,8 @@ contains
                 if (.not. status%ok) return
 
             else if (rec%body_sign(i) == ELEMENT_TARGET) then
+                if (.not. adjoint_is_live(primal, ssa, &
+                    target_base(trim(rec%body_lhs(i))), active)) cycle
                 seed_expr = adjoint%add_expr(expr_var(adjoint_element( &
                     trim(rec%body_lhs(i)), suffix)))
                 call accumulate(primal, adjoint, rec%body_rhs(i), seed_expr, &
@@ -6202,6 +6866,46 @@ contains
             ignored = adjoint%add_stmt(s)
         end do
     end subroutine emit_loop_reverse
+
+    subroutine emit_branch_outcome(adjoint, rec, b, ascending)
+        !! Set branch `b`'s flag for this reverse iteration and open its `if`.
+        type(fad_proc_t), intent(inout) :: adjoint
+        type(loop_record_t), intent(in) :: rec
+        integer, intent(in) :: b
+        logical, intent(in) :: ascending
+        type(fad_stmt_t) :: s
+        character(len=:), allocatable :: flag
+        integer :: ignored, counter, step
+
+        flag = trim(rec%br_flag(b))
+        call reset_reverse_statement(s)
+        s%kind = FAD_ASSIGN
+        if (rec%br_taped(b)) then
+            counter = adjoint%add_expr(expr_var(flag//"_n"))
+            step = adjoint%add_expr(expr_const("1"))
+            if (ascending) then
+                s%target = flag//"_n"
+                s%value = adjoint%add_expr(expr_binop("+", counter, step))
+                ignored = adjoint%add_stmt(s)
+            end if
+            s%target = flag
+            s%value = index_expr(adjoint, flag//"_tape", counter)
+            ignored = adjoint%add_stmt(s)
+            if (.not. ascending) then
+                s%target = flag//"_n"
+                s%value = adjoint%add_expr(expr_binop("-", counter, step))
+                ignored = adjoint%add_stmt(s)
+            end if
+        else
+            s%target = flag
+            s%value = rec%br_cond(b)
+            ignored = adjoint%add_stmt(s)
+        end if
+        call reset_reverse_statement(s)
+        s%kind = FAD_IF
+        s%value = adjoint%add_expr(expr_var(flag))
+        ignored = adjoint%add_stmt(s)
+    end subroutine emit_branch_outcome
 
     logical function adjoint_is_live(primal, ssa, ssa_name, active) result(yes)
         !! Whether an SSA value's adjoint is worth computing.
@@ -7124,11 +7828,35 @@ contains
         ssa%component_targets = ""
         ssa%component_snapshots = ""
         ssa%n_components = 0
+        allocate (ssa%pinned(max(1, ssa%n)))
+        ssa%pinned = .false.
         do i = 1, primal%n_decls
             ssa%base(i) = primal%decls(i)%name
             ssa%current(i) = primal%decls(i)%name
+            ssa%pinned(i) = is_status_output(primal, i)
         end do
     end subroutine ssa_init
+
+    logical function is_status_output(primal, di) result(yes)
+        !! An integer or logical `intent(out)` or `intent(inout)` dummy that
+        !! only assignments and call actuals touch.
+        type(fad_proc_t), intent(in) :: primal
+        integer, intent(in) :: di
+        integer :: k
+
+        yes = .false.
+        associate (d => primal%decls(di))
+            if (d%intent /= FAD_INTENT_OUT .and. d%intent /= FAD_INTENT_INOUT) &
+                return
+            if (.not. is_passive_type(d%type_name)) return
+            if (.not. is_dummy(primal, d%name)) return
+            do k = 1, primal%n_stmts
+                if (primal%stmts(k)%kind == FAD_CALL_STMT) cycle
+                if (stmt_reads(primal, k, d%name)) return
+            end do
+        end associate
+        yes = .true.
+    end function is_status_output
 
     subroutine ssa_fresh(ssa, name, fresh)
         !! Allocate the next version of `name` and make it current.
@@ -7141,6 +7869,9 @@ contains
         fresh = name
         do i = 1, ssa%n
             if (trim(ssa%base(i)) /= name) cycle
+            if (allocated(ssa%pinned)) then
+                if (ssa%pinned(i)) return
+            end if
             ssa%version(i) = ssa%version(i) + 1
             write (buf, '(i0)') ssa%version(i)
             fresh = name//"_v"//trim(buf)

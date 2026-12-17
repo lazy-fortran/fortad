@@ -147,7 +147,7 @@ contains
         type(procedure_callback_flow_query_t) :: callback_flow
         type(procedure_pointer_state_query_t) :: pointer_state
         type(nullify_query_t) :: nullify_info
-        integer :: ignored, k
+        integer :: ignored, k, n_elseif
         logical :: allow_lifetime_owner
 
         status%ok = .true.
@@ -289,15 +289,6 @@ contains
                     return
                 end if
             end if
-            if (allocated(n%elseif_blocks)) then
-                if (size(n%elseif_blocks) > 0) then
-                    status%ok = .false.
-                    status%message = "unsupported 'else if' chain at line "// &
-                        itoa(node_line(arena, idx))// &
-                        "; rewrite as nested if/else"
-                    return
-                end if
-            end if
             s%kind = FAD_IF
             s%line = n%line
             if (pointer_state%found) then
@@ -308,9 +299,42 @@ contains
             end if
             if (.not. status%ok) return
             ignored = proc%add_stmt(s)
+            ! fortfront gives an empty THEN block no body, and it also splits an
+            ! `else if` outside a loop into such an `if` followed by the
+            ! remaining arms. The two cannot be told apart here.
+            if (.not. allocated(n%then_body_indices)) then
+                status%ok = .false.
+                status%message = "IF construct at line "// &
+                    itoa(node_line(arena, idx))//" has an empty THEN block "// &
+                    "or an unchained 'else if'; give the THEN block a "// &
+                    "statement or rewrite 'else if' as nested if/else"
+                return
+            end if
             call lower_body(arena, n%then_body_indices, proc, status, &
                 allow_terminal_return=.false.)
             if (.not. status%ok) return
+            ! An `else if` chain is the same as an `if` nested in the `else`
+            ! arm of the previous one, which every pass already handles.
+            n_elseif = 0
+            if (allocated(n%elseif_blocks)) n_elseif = size(n%elseif_blocks)
+            do k = 1, n_elseif
+                block
+                    type(fad_stmt_t) :: e
+                    e%kind = FAD_ELSE
+                    ignored = proc%add_stmt(e)
+                    e%kind = FAD_IF
+                    e%line = n%line
+                    e%value = lower_expr(arena, &
+                        n%elseif_blocks(k)%condition_index, proc, status)
+                    if (.not. status%ok) return
+                    ignored = proc%add_stmt(e)
+                end block
+                if (allocated(n%elseif_blocks(k)%body_indices)) then
+                    call lower_body(arena, n%elseif_blocks(k)%body_indices, &
+                        proc, status, allow_terminal_return=.false.)
+                    if (.not. status%ok) return
+                end if
+            end do
             if (allocated(n%else_body_indices)) then
                 if (size(n%else_body_indices) > 0) then
                     block
@@ -323,11 +347,13 @@ contains
                     if (.not. status%ok) return
                 end if
             end if
-            block
-                type(fad_stmt_t) :: e
-                e%kind = FAD_END_IF
-                ignored = proc%add_stmt(e)
-            end block
+            do k = 0, n_elseif
+                block
+                    type(fad_stmt_t) :: e
+                    e%kind = FAD_END_IF
+                    ignored = proc%add_stmt(e)
+                end block
+            end do
 
             type is (subroutine_call_node)
             s%line = n%line

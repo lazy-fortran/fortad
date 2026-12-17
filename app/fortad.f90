@@ -16,6 +16,7 @@ program fortad_cli
     use fortad_ir, only: fad_proc_t, fad_base_name, FAD_ASSIGN, FAD_CALL_STMT, &
         FAD_INDEX, FAD_INTENT_OUT, FAD_VAR
     use fortad_lower, only: lower_source, lower_status_t
+    use fortad_reverse_loop, only: is_passive_type
     use fortad_op, only: fad_op
     use frontend_core, only: is_fixed_form_file, normalize_fixed_form_source_text
     implicit none
@@ -1505,6 +1506,11 @@ contains
 
         is_output = .false.
         written = .false.
+        ! An integer or logical output such as a status has no derivative.
+        i = primal%decl_index(trim(name))
+        if (i > 0) then
+            if (is_passive_type(primal%decls(i)%type_name)) return
+        end if
         do i = 1, primal%n_stmts
             select case (primal%stmts(i)%kind)
             case (FAD_ASSIGN)
@@ -1520,8 +1526,15 @@ contains
                 if (.not. written) then
                     if (allocated(primal%stmts(i)%call_args)) then
                         do j = 1, size(primal%stmts(i)%call_args)
-                            if (expression_mentions(primal, &
-                                primal%stmts(i)%call_args(j), name)) return
+                            if (.not. expression_mentions(primal, &
+                                primal%stmts(i)%call_args(j), name)) cycle
+                            ! An intent(out) actual of a rule-backed solve is
+                            ! written by the call, not read.
+                            if (intent_out_dummy(primal, name)) then
+                                written = .true.
+                                exit
+                            end if
+                            return
                         end do
                     end if
                 end if
@@ -1529,6 +1542,16 @@ contains
         end do
         is_output = written
     end function legacy_output_candidate
+
+    logical function intent_out_dummy(primal, name) result(yes)
+        type(fad_proc_t), intent(in) :: primal
+        character(len=*), intent(in) :: name
+        integer :: di
+
+        yes = .false.
+        di = primal%decl_index(trim(name))
+        if (di > 0) yes = primal%decls(di)%intent == FAD_INTENT_OUT
+    end function intent_out_dummy
 
     recursive logical function expression_mentions(primal, index, name) result(found)
         !! Return whether an IR expression mentions NAME as a variable.
