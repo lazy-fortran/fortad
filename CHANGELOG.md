@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- `fortad op --target cuda` writes a pointwise operation as CUDA: value,
+  JVP and VJP kernels from fortad's derivatives through fortgen's CUDA
+  emitter, with entry points that take device pointers and a CUDA stream
+  (`fortad.op.v2`, `device cuda`). `fortad.warp` and `fortad.torch` call them
+  on GPU arrays without copies.
+- The straight-line subset of fortad's IR lowers to fortgen's kernel IR
+  (`fortad_kernel_lower`); everything else is refused by name.
+
 ## 0.2.0 (2026-11-14)
 - Pin the parser and source-generation dependencies so a single checkout builds
   without sibling repositories.

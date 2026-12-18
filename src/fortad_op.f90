@@ -46,6 +46,9 @@ module fortad_op
     private
 
     public :: fad_op
+    ! For the CUDA operations of fortad_op_cuda.
+    public :: arg_t, classify
+    public :: ARG_INT, ARG_IN, ARG_OUT, ARG_STATUS
 
     integer, parameter :: ARG_INT = 1, ARG_IN = 2, ARG_OUT = 3, ARG_STATUS = 4
     character(len=1), parameter :: nl = achar(10)

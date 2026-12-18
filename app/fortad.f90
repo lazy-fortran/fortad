@@ -18,6 +18,7 @@ program fortad_cli
     use fortad_lower, only: lower_source, lower_status_t
     use fortad_reverse_loop, only: is_passive_type
     use fortad_op, only: fad_op
+    use fortad_op_cuda, only: fad_op_cuda
     use frontend_core, only: is_fixed_form_file, normalize_fixed_form_source_text
     implicit none
 
@@ -144,11 +145,13 @@ contains
 
     subroutine run_op_if_requested()
         !! `fortad op FILE [--proc NAME] [--op-version V] [--output PATH]
-        !! [--rule SPEC]... [--call-rule SPEC]...`: the operation with C entry
-        !! points for Python frameworks. Rules are those of the other products.
+        !! [--target cpu|cuda] [--rule SPEC]... [--call-rule SPEC]...`: the
+        !! operation with C entry points for Python frameworks. Rules are those
+        !! of the other products. `--target cuda` writes CUDA source for a
+        !! pointwise operation instead of Fortran.
         use, intrinsic :: iso_fortran_env, only: error_unit, output_unit
         character(len=4096) :: arg, value
-        character(len=:), allocatable :: path, from, version, output, text
+        character(len=:), allocatable :: path, from, version, output, text, target
         type(fad_result_t) :: op
         integer :: i, n, length, value_length, ios, out
 
@@ -160,6 +163,7 @@ contains
         from = ""
         version = ""
         output = ""
+        target = "cpu"
         i = 2
         do while (i <= n)
             call get_command_argument(i, arg, length)
@@ -182,7 +186,7 @@ contains
                     error stop 2
                 end if
                 i = i + 2
-            case ("--proc", "--op-version", "--output")
+            case ("--proc", "--op-version", "--output", "--target")
                 if (i == n) call op_usage()
                 call get_command_argument(i + 1, value, value_length)
                 select case (arg(1:length))
@@ -190,6 +194,9 @@ contains
                     from = value(1:value_length)
                 case ("--op-version")
                     version = value(1:value_length)
+                case ("--target")
+                    target = value(1:value_length)
+                    if (target /= "cpu" .and. target /= "cuda") call op_usage()
                 case default
                     output = value(1:value_length)
                 end select
@@ -206,7 +213,11 @@ contains
             write (error_unit, '(a)') "fortad op: cannot read "//path
             error stop 2
         end if
-        if (len(from) > 0) then
+        if (target == "cuda" .and. len(from) > 0) then
+            op = fad_op_cuda(text, from=from, version=version)
+        else if (target == "cuda") then
+            op = fad_op_cuda(text, version=version)
+        else if (len(from) > 0) then
             op = fad_op(text, from=from, version=version)
         else
             op = fad_op(text, version=version)
@@ -232,7 +243,8 @@ contains
     subroutine op_usage()
         use, intrinsic :: iso_fortran_env, only: error_unit
         write (error_unit, '(a)') "usage: fortad op FILE [--proc NAME] "// &
-            "[--op-version V] [--output PATH] [--rule SPEC]... [--call-rule SPEC]..."
+            "[--op-version V] [--output PATH] [--target cpu|cuda] [--rule SPEC]... "// &
+            "[--call-rule SPEC]..."
         error stop 2
     end subroutine op_usage
 

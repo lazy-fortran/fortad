@@ -38,6 +38,8 @@ class DerivativeUnavailable(OperationError):
     """Code 4: the value exists but the derivative is undefined there."""
 
 
+_HEADERS = ("fortad.op.v1", "fortad.op.v2")
+
 # The fortad status codes of every operation's C entry points.
 OK, INVALID_INPUT, NOT_CONVERGED, SINGULAR, DERIVATIVE_UNAVAILABLE, INTERNAL = range(6)
 _ERRORS = {INVALID_INPUT: InvalidInput, NOT_CONVERGED: NotConverged,
@@ -112,8 +114,11 @@ class Operation:
 
     def _parse(self, text):
         lines = text.strip().splitlines()
-        if not lines or lines[0] != "fortad.op.v1" or lines[-1] != "end":
-            raise OperationError(f"{self.name}: not a fortad.op.v1 description")
+        if not lines or lines[0] not in _HEADERS or lines[-1] != "end":
+            raise OperationError(f"{self.name}: not a fortad.op.v1 or v2 description")
+        # v2 entry points take a CUDA stream before the message buffer.
+        self._streamed = lines[0] == "fortad.op.v2"
+        self.device = "cpu"
         self.version = "0"
         self.status = None
         self.ints, self.inputs, self.outputs = [], [], []
@@ -130,6 +135,8 @@ class Operation:
                 self.status = words[1]
             elif words[0] == "fixed":
                 fixed.add(words[1])
+            elif words[0] == "device":
+                self.device = words[1]
             elif words[0] in ("in", "out"):
                 arg = _Arg(words[0], words[1], words[3] if len(words) > 3 else "")
                 (self.inputs if words[0] == "in" else self.outputs).append(arg)
@@ -139,35 +146,44 @@ class Operation:
         if unknown:
             raise OperationError(f"{self.name}: fixed {sorted(unknown)} is neither "
                                  "an input nor an output")
+        if self.device not in ("cpu", "cuda") or (self.device == "cuda") != self._streamed:
+            raise OperationError(f"{self.name}: device {self.device} with {lines[0]}")
 
     def _entry(self, dll, kind, n_pointer_lists):
         function = getattr(dll, f"{self.name}_{kind}")
         function.restype = ctypes.c_int
-        function.argtypes = (_ENTRY + [ctypes.POINTER(_PTR)]*n_pointer_lists +
+        stream = [_PTR] if self._streamed else []
+        function.argtypes = (_ENTRY + [ctypes.POINTER(_PTR)]*n_pointer_lists + stream +
                              [ctypes.c_char_p, ctypes.c_size_t])
         return function
 
     def __repr__(self):
         args = ", ".join(a.name for a in self.inputs)
         outs = ", ".join(a.name for a in self.outputs)
-        return f"<fortad operation {self.name}({args}) -> ({outs}), version {self.version}>"
+        return (f"<fortad operation {self.name}({args}) -> ({outs}), version {self.version}"
+                f"{', cuda' if self.device == 'cuda' else ''}>")
 
     # Shapes ---------------------------------------------------------------
 
     def bind(self, inputs, ints=None):
         """Integer arguments, from ``ints`` and the extents of ``inputs``."""
+        return self.bind_shapes([np.shape(x) for x in inputs], ints)
+
+    def bind_shapes(self, shapes, ints=None):
+        """Integer arguments, from ``ints`` and the input shapes ``shapes``."""
         values = dict(ints or {})
         unknown = set(values) - set(self.ints)
         if unknown:
             raise TypeError(f"{self.name}: no integer argument {sorted(unknown)}")
-        if len(inputs) != len(self.inputs):
+        if len(shapes) != len(self.inputs):
             raise TypeError(f"{self.name} takes {len(self.inputs)} inputs, "
-                            f"got {len(inputs)}")
-        for arg, value in zip(self.inputs, inputs):
-            shape = np.shape(value)[::-1]
+                            f"got {len(shapes)}")
+        shapes = [tuple(s) for s in shapes]
+        for arg, given in zip(self.inputs, shapes):
+            shape = given[::-1]
             if len(shape) != len(arg.dims):
                 raise ValueError(f"{self.name}: input {arg.name} has rank "
-                                 f"{len(arg.dims)}, got shape {np.shape(value)}")
+                                 f"{len(arg.dims)}, got shape {given}")
             for extent, size in zip(arg.dims, shape):
                 if _EXTENT.match(extent) and extent in self.ints:
                     if values.setdefault(extent, size) != size:
@@ -176,11 +192,11 @@ class Operation:
         missing = [n for n in self.ints if n not in values]
         if missing:
             raise TypeError(f"{self.name}: pass {missing} as keywords")
-        for arg, value in zip(self.inputs, inputs):
+        for arg, given in zip(self.inputs, shapes):
             want = self.shape(arg, values)
-            if np.shape(value) != want:
+            if given != want:
                 raise ValueError(f"{self.name}: input {arg.name} needs shape {want}, "
-                                 f"got {np.shape(value)}")
+                                 f"got {given}")
         return values
 
     def shape(self, arg, ints):
@@ -200,18 +216,34 @@ class Operation:
     def _call(self, function, ints, *groups, on_error="raise", results=()):
         """Call an entry point. With ``on_error="nan"`` a failure fills
         ``results`` with NaN instead of raising."""
-        int_array = (ctypes.c_int64*max(1, len(self.ints)))(*[ints[n] for n in self.ints])
-        lists = []
-        for group in groups:
-            lists.append((_PTR*max(1, len(group)))(*[a.ctypes.data for a in group]))
-        message = ctypes.create_string_buffer(_MESSAGE)
-        status = function(int_array, *lists, message, _MESSAGE)
+        if self.device != "cpu":
+            raise TypeError(f"{self.name} runs on {self.device}; call it with device "
+                            "arrays through fortad.warp or fortad.torch")
+        status, message = self._raw(function, ints,
+                                    [[a.ctypes.data for a in g] for g in groups], None)
         if status != 0:
             if on_error == "nan":
                 for array in results:
                     array[...] = np.nan
                 return
-            raise error_for(status, message.value.decode() or f"{self.name}: status {status}")
+            raise error_for(status, message or f"{self.name}: status {status}")
+
+    def _raw(self, function, ints, groups, stream):
+        int_array = (ctypes.c_int64*max(1, len(self.ints)))(*[ints[n] for n in self.ints])
+        lists = [(_PTR*max(1, len(g)))(*g) for g in groups]
+        message = ctypes.create_string_buffer(_MESSAGE)
+        extra = [stream] if self._streamed else []
+        status = function(int_array, *lists, *extra, message, _MESSAGE)
+        return status, message.value.decode()
+
+    def launch(self, kind, ints, *pointers, stream=None):
+        """Call the entry point ``kind`` ("value", "jvp" or "vjp") with raw
+        addresses: one list of pointers per argument group, in the order of
+        the C entry point, and, for a CUDA operation, the ``cudaStream_t``
+        ``stream`` as an integer (None: the default stream). A CUDA call
+        only queues the work on the stream. Returns the status and message."""
+        function = {"value": self._value, "jvp": self._jvp, "vjp": self._vjp}[kind]
+        return self._raw(function, ints, pointers, stream)
 
     @staticmethod
     def _array(value, name):
