@@ -2,6 +2,7 @@
 
 resid: r(i) = p u(i)^2 - sin u(i)
 pair:  x(i) = exp(-s a(i)) b(i) + t, y(i) = sqrt(a(i)^2 + b(i)^2) / t
+fortnum_five: fortnum's det2, det3, dawson_outer_value, erf and erfc per element
 
 Oracles: the Fortran operation of the same source on the CPU, fortsym's
 symbolic derivative of the element expression (when fortsym is importable),
@@ -173,6 +174,48 @@ def test_fortsym_oracle(cuda_library, warp_cuda):
     for got, ref in zip(arrays, want):
         np.testing.assert_allclose(got.grad.numpy().reshape(np.shape(ref)), ref, rtol=1e-12,
                                    atol=1e-13*np.max(np.abs(ref)))
+
+
+def test_fortnum_kernels(cuda_library, library, warp_cuda):
+    """fortnum's five fortad kernels on the GPU: values and VJP against the
+    CPU operation and against fortsym's exact partial derivatives."""
+    wp = warp_cuda
+    n = 4000
+    rng = np.random.default_rng(3)
+    names = ["a", "b", "c", "d", "f", "g", "h", "j", "k", "x"]
+    inputs = [rng.uniform(-1.5, 1.5, n) for _ in names]
+    weights = [rng.standard_normal(n) for _ in range(5)]
+    device = "cuda:0"
+    five = fortad.warp.function(cuda_library.op("fortnum_five"))
+    arrays = [wp.array(v, dtype=wp.float64, device=device, requires_grad=True) for v in inputs]
+    tape = wp.Tape()
+    with tape:
+        outs = five(*arrays)
+    tape.backward(grads={o: wp.array(w, dtype=wp.float64, device=device)
+                         for o, w in zip(outs, weights)})
+    cpu = library.op("fortnum_five")
+    want_values = cpu(*inputs)
+    want_grads = cpu.vjp(inputs, weights)
+    for got, want in zip(outs, want_values):
+        np.testing.assert_allclose(got.numpy(), want, rtol=1e-14, atol=1e-15)
+    for got, want in zip(arrays, want_grads):
+        np.testing.assert_allclose(got.grad.numpy(), want, rtol=1e-13, atol=1e-14)
+
+    fortsym = pytest.importorskip("fortsym")
+    sp = pytest.importorskip("fortsym.sympy")
+    s = dict(zip(names, sp.symbols(" ".join(names))))
+    exprs = [s["a"]*s["d"] - s["c"]*s["b"],
+             s["a"]*(s["f"]*s["k"] - s["j"]*s["g"]) - s["d"]*(s["b"]*s["k"] - s["j"]*s["c"])
+             + s["h"]*(s["b"]*s["g"] - s["f"]*s["c"]),
+             sp.sin(s["f"]) + s["f"]**2, sp.erf(s["x"]), sp.erfc(s["x"])]
+    partials = {f"d{o}d{v}": sp.diff(e, s[v]) for o, e in enumerate(exprs) for v in names}
+    scope = {}
+    exec(fortsym.emit_kernel("partials", [s[v] for v in names], partials, target="python"),
+         scope)
+    d = dict(zip(partials, scope["partials"](*inputs)))
+    for got, v in zip(arrays, names):
+        want = sum(w*np.broadcast_to(d[f"d{o}d{v}"], (n,)) for o, w in enumerate(weights))
+        np.testing.assert_allclose(got.grad.numpy(), want, rtol=1e-12, atol=1e-13)
 
 
 def test_refusals(cuda_library, torch_cuda):
