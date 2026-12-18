@@ -965,6 +965,15 @@ contains
                             e%text = trim(binds(k)%renamed)// &
                                 trim(callee%exprs(idx)%text(percent:))
                         end if
+                        ! The rewritten path has no FortFront node in the
+                        ! caller. The component's rank and type are those
+                        ! of the callee's path, so shape analysis need not
+                        ! guess from the text.
+                        e%component_rank = callee%exprs(idx)%component_rank
+                        e%component_is_real = callee%exprs(idx)%component_is_real
+                        if (allocated(callee%exprs(idx)%component_type_name)) &
+                            e%component_type_name = &
+                            callee%exprs(idx)%component_type_name
                         allocate (e%args(0))
                         out = target%add_expr(e)
                         return

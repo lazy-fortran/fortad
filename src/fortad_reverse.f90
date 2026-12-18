@@ -7982,6 +7982,27 @@ contains
                 end if
                 return
             end if
+            if (lower_name(node_text) == "dot_product" .and. &
+                size(node_args) == 2) then
+                ! The transpose of the real dot product sends the scalar seed
+                ! to each side times the other side. The forward rule's
+                ! partial, dot_product(1.0, b), is not valid Fortran.
+                if (.not. (has_active_complex(primal, node_args(1), active) .or. &
+                    has_active_complex(primal, node_args(2), active))) then
+                    if (carries_adjoint(primal, adjoint, node_args(1), ssa, &
+                        active)) call accumulate(primal, adjoint, node_args(1), &
+                        fad_mul(adjoint, seed, node_args(2)), ssa, suffix, &
+                        active, n_tmp, status, reverse_receiver_alias, &
+                        reverse_cotangent_alias)
+                    if (.not. status%ok) return
+                    if (carries_adjoint(primal, adjoint, node_args(2), ssa, &
+                        active)) call accumulate(primal, adjoint, node_args(2), &
+                        fad_mul(adjoint, seed, node_args(1)), ssa, suffix, &
+                        active, n_tmp, status, reverse_receiver_alias, &
+                        reverse_cotangent_alias)
+                    return
+                end if
+            end if
             if (lower_name(node_text) == "spread") then
                 ! The transpose of SPREAD sums the output cotangent over
                 ! the replicated dimension.  A generic forward-rule partial
