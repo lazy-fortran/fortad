@@ -9,13 +9,13 @@ module fortad_kernel_lower
     !! refused with its name and line. A name assigned twice takes its latest
     !! value, so reverse-mode accumulations such as `u_b = u_b + t` lower as
     !! written.
-    use, intrinsic :: iso_fortran_env, only: dp => real64
+    use, intrinsic :: iso_fortran_env, only: dp => real64, int64
     use fortad_ir, only: fad_proc_t, FAD_CONST, FAD_VAR, FAD_BINOP, FAD_UNOP, &
         FAD_CALL, FAD_INDEX, FAD_ASSIGN
     use fortgen_kernel_ir, only: kernel_ir_t, kernel_ir_node_t, IR_LITERAL, &
         IR_SYMBOL, IR_ADD, IR_MUL, IR_POW, IR_FUNCTION, kernel_ir_validate_structure
     use fortgen_functions, only: fortran_function_supported, fortran_function_arity_ok
-    use fortgen_string, only: str
+    use fortgen_string, only: str, chars
     implicit none
     private
 
@@ -45,7 +45,7 @@ contains
         character(len=:), allocatable, intent(out) :: message
         type(builder_t) :: b
         type(binding_t), allocatable :: env(:)
-        integer, allocatable :: memo(:)
+        integer, allocatable :: memo(:), roots(:)
         integer :: i, k, node
 
         ok = .false.
@@ -96,10 +96,9 @@ contains
                 return
             end if
         end do
-        ir%nodes = b%nodes(:b%n_nodes)
-        ir%operands = b%operands(:b%n_operands)
-        ir%n_nodes = b%n_nodes
-        ir%n_operands = b%n_operands
+        roots = ir%outputs
+        call keep_live(b, roots, ir)
+        ir%outputs = roots
         call kernel_ir_validate_structure(ir, ok, message)
     end subroutine lower_straight_line
 
@@ -196,24 +195,58 @@ contains
         type(builder_t), intent(inout) :: b
         real(dp), intent(in) :: value
 
-        node = add_node(b, IR_LITERAL, [integer ::])
-        b%nodes(node)%value = value
+        node = add_node(b, IR_LITERAL, [integer ::], value=value)
     end function literal
 
-    integer function add_node(b, operation, operands, name) result(node)
+    integer function add_node(b, operation, operands, name, value) result(node)
+        !! The node, shared with an equal one already built. Nodes are pure, so
+        !! one node per distinct operation, operands, name and value computes
+        !! each subexpression once, also across statements. The two operands
+        !! of a sum or product are ordered, which is exact for a binary
+        !! floating-point sum or product.
         type(builder_t), intent(inout) :: b
         integer, intent(in) :: operation
         integer, intent(in) :: operands(:)
         character(len=*), intent(in), optional :: name
+        real(dp), intent(in), optional :: value
         type(kernel_ir_node_t), allocatable :: grown(:)
-        integer, allocatable :: more(:)
+        integer, allocatable :: more(:), key(:)
+        character(len=:), allocatable :: label
+        real(dp) :: number
+        integer :: k
+
+        key = operands
+        if ((operation == IR_ADD .or. operation == IR_MUL) .and. size(key) == 2) then
+            if (key(1) > key(2)) key = [key(2), key(1)]
+        end if
+        label = ""
+        if (present(name)) label = name
+        number = 0.0_dp
+        if (present(value)) number = value
+        do k = 1, b%n_nodes
+            if (b%nodes(k)%operation /= operation) cycle
+            if (b%nodes(k)%n_operands /= size(key)) cycle
+            if (size(key) > 0) then
+                if (any(b%operands(b%nodes(k)%first_operand: &
+                    b%nodes(k)%first_operand + size(key) - 1) /= key)) cycle
+            end if
+            if (operation == IR_LITERAL) then
+                ! Compare bits, so that 0 and -0 stay apart.
+                if (transfer(b%nodes(k)%value, 0_int64) /= transfer(number, 0_int64)) cycle
+            end if
+            if (operation == IR_SYMBOL .or. operation == IR_FUNCTION) then
+                if (chars(b%nodes(k)%name) /= label) cycle
+            end if
+            node = k
+            return
+        end do
 
         if (b%n_nodes == size(b%nodes)) then
             allocate (grown(2*size(b%nodes)))
             grown(:b%n_nodes) = b%nodes(:b%n_nodes)
             call move_alloc(grown, b%nodes)
         end if
-        do while (b%n_operands + size(operands) > size(b%operands))
+        do while (b%n_operands + size(key) > size(b%operands))
             allocate (more(2*size(b%operands)))
             more(:b%n_operands) = b%operands(:b%n_operands)
             call move_alloc(more, b%operands)
@@ -221,15 +254,60 @@ contains
         b%n_nodes = b%n_nodes + 1
         node = b%n_nodes
         b%nodes(node)%operation = operation
-        b%nodes(node)%n_operands = size(operands)
+        b%nodes(node)%n_operands = size(key)
         b%nodes(node)%first_operand = 0
-        if (size(operands) > 0) then
+        b%nodes(node)%value = number
+        if (size(key) > 0) then
             b%nodes(node)%first_operand = b%n_operands + 1
-            b%operands(b%n_operands + 1:b%n_operands + size(operands)) = operands
-            b%n_operands = b%n_operands + size(operands)
+            b%operands(b%n_operands + 1:b%n_operands + size(key)) = key
+            b%n_operands = b%n_operands + size(key)
         end if
         if (present(name)) b%nodes(node)%name = str(name)
     end function add_node
+
+    subroutine keep_live(b, outputs, ir)
+        !! `ir` with the nodes `outputs` need and every symbol, renumbered in
+        !! the same order. A value a later assignment replaced is left out.
+        type(builder_t), intent(in) :: b
+        integer, intent(inout) :: outputs(:)
+        type(kernel_ir_t), intent(inout) :: ir
+        logical, allocatable :: live(:)
+        integer, allocatable :: new_index(:)
+        integer :: i, j, n, m, first
+
+        allocate (live(b%n_nodes), source=.false.)
+        live(outputs) = .true.
+        do i = b%n_nodes, 1, -1
+            if (b%nodes(i)%operation == IR_SYMBOL) live(i) = .true.
+            if (.not. live(i)) cycle
+            first = b%nodes(i)%first_operand
+            do j = 1, b%nodes(i)%n_operands
+                live(b%operands(first + j - 1)) = .true.
+            end do
+        end do
+        allocate (new_index(b%n_nodes), source=0)
+        allocate (ir%nodes(count(live)), ir%operands(b%n_operands))
+        n = 0
+        m = 0
+        do i = 1, b%n_nodes
+            if (.not. live(i)) cycle
+            n = n + 1
+            new_index(i) = n
+            ir%nodes(n) = b%nodes(i)
+            first = b%nodes(i)%first_operand
+            if (b%nodes(i)%n_operands > 0) then
+                ir%nodes(n)%first_operand = m + 1
+                do j = 1, b%nodes(i)%n_operands
+                    ir%operands(m + j) = new_index(b%operands(first + j - 1))
+                end do
+                m = m + b%nodes(i)%n_operands
+            end if
+        end do
+        ir%operands = ir%operands(:m)
+        ir%n_nodes = n
+        ir%n_operands = m
+        outputs = new_index(outputs)
+    end subroutine keep_live
 
     subroutine bind(env, name, node)
         type(binding_t), allocatable, intent(inout) :: env(:)

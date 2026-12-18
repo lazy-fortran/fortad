@@ -6,13 +6,14 @@ program test_kernel_lower_oracle
     !!
     !! with one temporary and both accumulating adjoints. The JVP and the VJP
     !! of f are lowered; fortgen's Fortran and fortad's Fortran run side by
-    !! side at five points. Loops, branches, calls, arrays, unknown functions
+    !! side at five points. The lowered IR computes each subexpression once
+    !! and has no node that feeds no output. Loops, branches, calls, arrays, unknown functions
     !! and unset outputs are refused by name.
     use fortad, only: fad_jvp, fad_vjp, fad_result_t
     use fortad_ir, only: fad_proc_t
     use fortad_lower, only: lower_source, lower_status_t
     use fortad_kernel_lower, only: lower_straight_line
-    use fortgen_kernel_ir, only: kernel_ir_t
+    use fortgen_kernel_ir, only: kernel_ir_t, IR_SYMBOL
     use fortgen_kernel_emit, only: kernel_emit_spec_t, emit_fortran_kernel_ir, &
         TARGET_FORTRAN_CPU
     use fortgen_string, only: str, chars
@@ -114,6 +115,7 @@ contains
             print *, "FAIL: lowering ", name, ": ", message
             error stop 1
         end if
+        call require_shared_and_live(ir, name)
         spec%name = str(kernel)
         allocate (spec%args(size(ins)), spec%outputs(size(outs)))
         block
@@ -132,6 +134,51 @@ contains
             error stop 1
         end if
     end function lowered
+
+    subroutine require_shared_and_live(ir, name)
+        !! Each subexpression is one node, and every node other than a symbol
+        !! feeds an output, so the emitted kernel has no repeated or unused
+        !! temporary.
+        type(kernel_ir_t), intent(in) :: ir
+        character(len=*), intent(in) :: name
+        integer, allocatable :: uses(:)
+        integer :: i, j, k
+
+        allocate (uses(ir%n_nodes), source=0)
+        do i = 1, ir%n_nodes
+            do k = 0, ir%nodes(i)%n_operands - 1
+                uses(ir%operands(ir%nodes(i)%first_operand + k)) = &
+                    uses(ir%operands(ir%nodes(i)%first_operand + k)) + 1
+            end do
+        end do
+        uses(ir%outputs) = uses(ir%outputs) + 1
+        do i = 1, ir%n_nodes
+            if (uses(i) == 0 .and. ir%nodes(i)%operation /= IR_SYMBOL) then
+                print *, "FAIL: ", name, ": node ", i, " feeds no output"
+                error stop 1
+            end if
+            do j = 1, i - 1
+                if (same(ir, i, j)) then
+                    print *, "FAIL: ", name, ": nodes ", j, " and ", i, " are equal"
+                    error stop 1
+                end if
+            end do
+        end do
+    end subroutine require_shared_and_live
+
+    logical function same(ir, i, j)
+        type(kernel_ir_t), intent(in) :: ir
+        integer, intent(in) :: i, j
+        integer :: n
+
+        associate (a => ir%nodes(i), b => ir%nodes(j))
+            n = a%n_operands
+            same = a%operation == b%operation .and. n == b%n_operands .and. &
+                a%value == b%value .and. chars(a%name) == chars(b%name)
+            if (same .and. n > 0) same = all(ir%operands(a%first_operand: &
+                a%first_operand + n - 1) == ir%operands(b%first_operand:b%first_operand + n - 1))
+        end associate
+    end function same
 
     subroutine refused(what, code, reason, ins, outs)
         character(len=*), intent(in) :: what, code, reason

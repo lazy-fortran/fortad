@@ -7,7 +7,9 @@
   (`fortad.op.v2`, `device cuda`). `fortad.warp` and `fortad.torch` call them
   on GPU arrays without copies.
 - The straight-line subset of fortad's IR lowers to fortgen's kernel IR
-  (`fortad_kernel_lower`); everything else is refused by name.
+  (`fortad_kernel_lower`); everything else is refused by name. Equal
+  subexpressions share one node, also across statements, and values that a
+  later assignment replaces are dropped, so no temporary is repeated or unused.
 
 ## 0.2.0 (2026-11-14)
 - Pin the parser and source-generation dependencies so a single checkout builds
