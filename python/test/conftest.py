@@ -35,7 +35,10 @@ def library(tmp_path_factory):
         sources.append(str(out))
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
     path = work/("libops" + suffix)
-    subprocess.run([compiler, "-shared", "-fPIC", "-O2", "-fopenmp", "-J", str(work),
+    # Host code only: a GCC with nvptx offloading would also compile the
+    # derivatives' OpenMP target loops for the GPU, which needs -foffload=-lm.
+    subprocess.run([compiler, "-shared", "-fPIC", "-O2", "-fopenmp", "-foffload=disable",
+                    "-J", str(work),
                     *sources, "-o", str(path)], check=True)
     import fortad
     return fortad.load(path)
@@ -56,8 +59,15 @@ def cuda_library(tmp_path_factory):
         subprocess.run([cli, "op", os.path.join(HERE, f"{name}.f90"), "--target", "cuda",
                         "--op-version", "1", "--output", str(out)], check=True)
         sources.append(str(out))
+    # With JAX installed, also the XLA FFI handlers for fortad.jax.
+    ffi = []
+    try:
+        import jax.ffi
+        ffi = ["-DFORTAD_XLA_FFI", "-I", jax.ffi.include_dir()]
+    except ImportError:
+        pass
     path = work/"libcudaops.so"
-    subprocess.run([nvcc, "-O2", "-std=c++17", "-shared", "-Xcompiler", "-fPIC",
+    subprocess.run([nvcc, "-O2", "-std=c++17", "-shared", "-Xcompiler", "-fPIC", *ffi,
                     *sources, "-o", str(path)], check=True)
     import fortad
     return fortad.load(path)

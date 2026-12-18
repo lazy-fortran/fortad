@@ -112,7 +112,7 @@ lines over the same entry points.
   them, `check_operation` keeps them constant, and a gradient with respect to
   one is an error in all three frameworks.
 - **Not supported:** forward mode in JAX (`jax.jvp`, `jacfwd`) through the
-  custom VJP; `intent(inout)` arguments; CUDA operations in JAX.
+  custom VJP; `intent(inout)` arguments.
 
 ## Arrays on the GPU
 
@@ -147,8 +147,25 @@ f = fortad.torch.function(cuda)         # torch tensors on "cuda"
 The wrappers pass the arrays' device addresses and the current stream of
 the framework, so the operation runs in order with the framework's own
 kernels and nothing is copied to the host. A CPU array is refused, and so
-is a NumPy call of the operation. JAX would need an XLA FFI handler, which
-fortad does not have yet.
+is a NumPy call of the operation.
+
+For JAX the source also holds XLA FFI handlers, compiled in with
+`FORTAD_XLA_FFI` and the headers that come with JAX:
+
+```console
+$ nvcc -O2 -std=c++17 -shared -Xcompiler -fPIC -DFORTAD_XLA_FFI \
+    -I"$(python -c 'import jax.ffi; print(jax.ffi.include_dir())')" \
+    resid_op.cu -o libresid_cuda.so
+```
+
+```python
+f = fortad.jax.function(cuda)           # jax arrays on a CUDA device
+g = jax.jit(jax.grad(lambda u, p: jnp.sum(w*f(u, p)), argnums=(0, 1)))
+```
+
+XLA calls the handlers on its own stream, also under `jit`, and `vmap`
+calls the operation once per batch element. A failure raises the
+operation's message, and `on_error="nan"` gives NaN instead.
 
 ## Status codes
 

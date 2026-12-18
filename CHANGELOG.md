@@ -5,7 +5,8 @@
   JVP and VJP kernels from fortad's derivatives through fortgen's CUDA
   emitter, with entry points that take device pointers and a CUDA stream
   (`fortad.op.v2`, `device cuda`). `fortad.warp` and `fortad.torch` call them
-  on GPU arrays without copies.
+  on GPU arrays without copies, and `fortad.jax` through the XLA FFI handlers
+  that the source defines with `FORTAD_XLA_FFI`.
 - The straight-line subset of fortad's IR lowers to fortgen's kernel IR
   (`fortad_kernel_lower`); everything else is refused by name. Equal
   subexpressions share one node, also across statements, and values that a
