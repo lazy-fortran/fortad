@@ -95,7 +95,7 @@ lines over the same entry points.
 - **Arrays** are float64 and C-contiguous. A Fortran array `a(n, m)` is a
   Python array of shape `(m, n)`: the same memory with the axes read in
   reverse order, so nothing is copied. Other dtypes, non-contiguous arrays and
-  GPU arrays are refused, not converted.
+  arrays on another device than the operation's are refused, not converted.
 - **Integer arguments** that are an extent of an input come from its shape.
   Others are keywords: `f(x, k=3)`.
 - **Inputs are never modified.** Every call overwrites its outputs and keeps no
@@ -112,7 +112,43 @@ lines over the same entry points.
   them, `check_operation` keeps them constant, and a gradient with respect to
   one is an error in all three frameworks.
 - **Not supported:** forward mode in JAX (`jax.jvp`, `jacfwd`) through the
-  custom VJP; GPU arrays; `intent(inout)` arguments.
+  custom VJP; `intent(inout)` arguments; CUDA operations in JAX.
+
+## Arrays on the GPU
+
+A pointwise subroutine also becomes a CUDA operation, whose arrays stay on
+the GPU:
+
+```console
+$ fortad op resid.f90 --target cuda --op-version 1 --output resid_op.cu
+$ nvcc -O2 -shared -Xcompiler -fPIC resid_op.cu -o libresid_cuda.so
+```
+
+Pointwise means one loop `do i = 1, n` over assignments, where every array
+argument has extent `n` and is used only as `u(i)`, and every real scalar
+input is the same for all elements. Local scalars are allowed if each
+iteration sets them before reading them. Anything else is refused with its
+line and reason: a neighbour `u(i+1)`, a branch, a call, a reduction into a
+scalar output, the index `i` as a value, or a status argument.
+
+fortad differentiates the loop body as a scalar procedure. fortgen writes
+value, tangent and adjoint as CUDA device functions, and one kernel each
+runs them over the elements. The adjoint of a scalar input is a sum over
+elements, taken per block and then over the blocks in a fixed order, so
+repeated calls return the same bits.
+
+```python
+cuda = fortad.load("libresid_cuda.so").op("resid")   # cuda.device == "cuda"
+
+f = fortad.warp.function(cuda)          # wp.array on "cuda:0"
+f = fortad.torch.function(cuda)         # torch tensors on "cuda"
+```
+
+The wrappers pass the arrays' device addresses and the current stream of
+the framework, so the operation runs in order with the framework's own
+kernels and nothing is copied to the host. A CPU array is refused, and so
+is a NumPy call of the operation. JAX would need an XLA FFI handler, which
+fortad does not have yet.
 
 ## Status codes
 
@@ -178,6 +214,19 @@ A hand-written operation marks an input without derivative with
 `fixed <name>` after its `in` line. Its tangent and cotangent slots stay in
 the argument lists: the JVP returns code 4 when the tangent is nonzero, and
 the VJP writes zeros into the cotangent slot, which fortad never returns.
+
+A CUDA operation's entry points take the `cudaStream_t` before the message
+buffer, every real pointer is device memory, and the call only queues its
+work on that stream:
+
+```c
+int resid_value(const int64_t ints[], void *inputs[], void *outputs[],
+                void *stream, char *message, size_t capacity);
+```
+
+Its description starts with `fortad.op.v2` and has the line `device cuda`
+after `version`. The status reports a negative extent (1) and a failed
+launch or allocation (5).
 
 An output without derivative, such as an error estimate, is marked the same
 way after its `out` line. Its slots also stay: the JVP need not write the

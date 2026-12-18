@@ -10,6 +10,8 @@ operation's VJP. Forward mode (``jax.jvp``, ``jacfwd``) is not available
 through a custom VJP. Arrays are float64, so ``jax_enable_x64`` must be on.
 A gradient with respect to a fixed input is a JAX error. A fixed output,
 such as an error estimate, comes back under ``jax.lax.stop_gradient``.
+Operations from ``fortad op --target cuda`` are refused: they need an XLA
+FFI handler.
 """
 import functools
 
@@ -24,6 +26,11 @@ def function(op, on_error="raise"):
     """``f(*inputs, **ints)`` computing ``op``, differentiable by ``jax.grad``.
     A failure raises inside the callback, which JAX reports as a runtime
     error carrying the message; ``on_error="nan"`` gives NaN instead."""
+    if op.device != "cpu":
+        # The entry points already take device pointers and a stream, which
+        # is what an XLA FFI handler passes; that handler does not exist yet.
+        raise NotImplementedError(f"{op.name} runs on {op.device}; JAX needs an XLA FFI "
+                                  "handler for it, which fortad does not provide yet")
 
     @functools.lru_cache(maxsize=None)
     def bound(ints_items, shapes):

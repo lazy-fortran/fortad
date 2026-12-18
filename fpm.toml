@@ -6,7 +6,7 @@ license = "MIT"
 
 [dependencies]
 fortfront = { git = "https://github.com/lazy-fortran/fortfront.git", rev = "371b89aefe1436131f34c5e907577fd80e8e900f" }
-fortgen = { git = "https://github.com/lazy-fortran/fortgen.git", rev = "52ecd4ad9e1c1ebf82c3d4077c46e65428267118" }
+fortgen = { git = "https://github.com/lazy-fortran/fortgen.git", rev = "c0df14adc48a320fbb72deed90389021bd89db54" }
 
 [build]
 auto-examples = false
@@ -24,6 +24,12 @@ role = "test-fixture"
 
 [[extra.fo.inputs]]
 path = "src/fortad_taylor.f90"
+kind = "file"
+role = "test-fixture"
+
+# The CUDA driver of test_op_cuda_oracle, compiled with nvcc when present.
+[[extra.fo.inputs]]
+path = "test/op_cuda_driver.cu"
 kind = "file"
 role = "test-fixture"
 

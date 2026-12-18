@@ -22,7 +22,7 @@ fortad jvp|vjp|hvp FILE [NAMES] [OPTIONS]
 fortad jvp|vjp|hvp NAMES [OPTIONS] FILE
 fortad all FILE [NAMES]
 fortad check [--proc NAME] [--output PATH] FILE
-fortad op FILE [--proc NAME] [--op-version V] [--output PATH] [--rule SPEC]... [--call-rule SPEC]...
+fortad op FILE [--proc NAME] [--op-version V] [--output PATH] [--target cpu|cuda] [--rule SPEC]... [--call-rule SPEC]...
 fortad --indep NAMES [OPTIONS] FILE
 fortad [PRODUCT] --head 'NAME(arg1 arg2)' [OPTIONS] FILE
 ```
@@ -31,6 +31,8 @@ JVP is the Jacobian-vector product (forward mode), VJP the vector-Jacobian
 product (reverse mode) and HVP the Hessian-vector product
 (forward-over-reverse). `op` writes the subroutine with its JVP, VJP and C
 entry points for JAX, PyTorch and Warp, see [Call from Python](python.html).
+With `--target cuda` it writes CUDA source for a pointwise subroutine
+instead, whose arrays stay on the GPU.
 
 ## Inferred names
 
