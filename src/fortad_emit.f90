@@ -1428,9 +1428,15 @@ contains
                 end if
                 return
             end if
-            cut = directive_break(line, start, start + room - 3)
+            cut = directive_break(line, start, start + room - len(continuation) - 3)
             if (cut < start) then
-                call b%line(indent//line(start:))
+                ! No blank or comma to break at: keep the rest on one line,
+                ! still as part of the directive.
+                if (start == 1) then
+                    call b%line(indent//line(start:))
+                else
+                    call b%line(indent//continuation//" "//line(start:))
+                end if
                 return
             end if
             if (start == 1) then
@@ -1455,6 +1461,11 @@ contains
         do i = min(hi, len(line)), lo + 1, -1
             if (line(i:i) == " ") then
                 cut = i - 1
+                return
+            end if
+            ! A clause list such as map(tofrom:a,b,...) has no blanks.
+            if (line(i:i) == ",") then
+                cut = i
                 return
             end if
         end do
