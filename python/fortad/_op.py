@@ -97,6 +97,7 @@ class Operation:
 
     def __init__(self, dll, name):
         self.name = name
+        self._dll = dll
         describe = getattr(dll, name + "_describe")
         describe.restype = ctypes.c_int
         describe.argtypes = [ctypes.c_char_p, ctypes.c_size_t,

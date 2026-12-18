@@ -32,7 +32,13 @@ module fortad_op_cuda
     !! stream `stream` (NULL for the default stream) without waiting for it.
     !! The status reports invalid extents (1) and failed launches or
     !! allocations (5). The description starts with `fortad.op.v2` and has the
-    !! line `device cuda`. The VJP sums the adjoint of a scalar input over
+    !! line `device cuda`. Compiled with FORTAD_XLA_FFI defined and the
+    !! include directory of `jax.ffi.include_dir()`, the source also defines
+    !! the XLA FFI handlers `<op>_value_ffi`, `<op>_jvp_ffi` and `<op>_vjp_ffi`.
+    !! They take the operands of the entry point in the same order, the
+    !! integer arguments as the attribute `ints` and the attribute
+    !! `nan_on_error`, and call the entry point on XLA's stream.
+    !! The VJP sums the adjoint of a scalar input over
     !! elements per block and then over blocks in a fixed order, so repeated
     !! calls give bitwise equal results.
     use fortad, only: fad_jvp, fad_vjp, fad_result_t
@@ -166,7 +172,8 @@ contains
             jvp_kernel(op, args, value, jvp)//nl// &
             vjp_kernel(op, args, vjps)//nl// &
             "}  // namespace"//nl//nl// &
-            entries(op, args, extent)//nl//describe_function(op, tag, args)
+            entries(op, args, extent)//nl//describe_function(op, tag, args)//nl// &
+            ffi_handlers(op, args)
         res%ok = .true.
     end function fad_op_cuda
 
@@ -658,6 +665,112 @@ contains
             "    memcpy(buffer, text, sizeof(text));"//nl// &
             "    return 0;"//nl//"}"//nl
     end function describe_function
+
+    function ffi_handlers(op, args) result(code)
+        !! XLA FFI handlers around the three entry points, for JAX.
+        character(len=*), intent(in) :: op
+        type(arg_t), intent(in) :: args(:)
+        character(len=:), allocatable :: code
+        integer :: n_in, n_out
+
+        n_in = count(args%role == ARG_IN)
+        n_out = count(args%role == ARG_OUT)
+        code = "#ifdef FORTAD_XLA_FFI"//nl// &
+            "#include ""xla/ffi/api/ffi.h"""//nl// &
+            "#ifndef FORTAD_XLA_FFI_HELPERS"//nl// &
+            "#define FORTAD_XLA_FFI_HELPERS"//nl// &
+            "namespace {"//nl// &
+            "namespace fad_ffi = xla::ffi;"//nl//nl// &
+            "// Device addresses of operands [first, first + count)."//nl// &
+            "fad_ffi::Error fad_ffi_args(const fad_ffi::RemainingArgs &args, size_t first, "// &
+            "size_t count, void **address)"//nl// &
+            "{"//nl// &
+            "    for (size_t k = 0; k < count; ++k) {"//nl// &
+            "        auto buffer = args.get<fad_ffi::AnyBuffer>(first + k);"//nl// &
+            "        if (buffer.has_error()) return buffer.error();"//nl// &
+            "        address[k] = buffer->untyped_data();"//nl// &
+            "    }"//nl// &
+            "    return fad_ffi::Error::Success();"//nl// &
+            "}"//nl//nl// &
+            "fad_ffi::Error fad_ffi_rets(fad_ffi::RemainingRets &rets, size_t first, "// &
+            "size_t count, void **address, size_t *bytes)"//nl// &
+            "{"//nl// &
+            "    for (size_t k = 0; k < count; ++k) {"//nl// &
+            "        auto buffer = rets.get<fad_ffi::AnyBuffer>(first + k);"//nl// &
+            "        if (buffer.has_error()) return buffer.error();"//nl// &
+            "        address[k] = (*buffer)->untyped_data();"//nl// &
+            "        bytes[k] = (*buffer)->size_bytes();"//nl// &
+            "    }"//nl// &
+            "    return fad_ffi::Error::Success();"//nl// &
+            "}"//nl//nl// &
+            "// The error for a nonzero status, or with nan_on_error results of NaN."//nl// &
+            "fad_ffi::Error fad_ffi_status(int status, const char *message, "// &
+            "int64_t nan_on_error, void **address, const size_t *bytes, size_t count, "// &
+            "cudaStream_t stream)"//nl// &
+            "{"//nl// &
+            "    if (status == 0) return fad_ffi::Error::Success();"//nl// &
+            "    if (nan_on_error) {"//nl// &
+            "        // All bits set is a quiet NaN in binary64."//nl// &
+            "        for (size_t k = 0; k < count; ++k)"//nl// &
+            "            if (cudaMemsetAsync(address[k], 0xff, bytes[k], stream) != cudaSuccess)"//nl// &
+            "                return fad_ffi::Error::Internal(message);"//nl// &
+            "        return fad_ffi::Error::Success();"//nl// &
+            "    }"//nl// &
+            "    if (status == 1) return fad_ffi::Error::InvalidArgument(message);"//nl// &
+            "    return fad_ffi::Error::Internal(message);"//nl// &
+            "}"//nl// &
+            "}  // namespace"//nl// &
+            "#endif"//nl//nl
+        code = code//ffi_handler(op, "value", [n_in], [n_out])
+        code = code//ffi_handler(op, "jvp", [n_in, n_in], [n_out, n_out])
+        code = code//ffi_handler(op, "vjp", [n_in, n_out], [n_in])
+        code = code//"#endif"//nl
+    end function ffi_handlers
+
+    function ffi_handler(op, kind, in_groups, out_groups) result(code)
+        !! The handler of `<op>_<kind>`: operand groups `in_groups`, result
+        !! groups `out_groups`, in the order of the entry point's lists.
+        character(len=*), intent(in) :: op, kind
+        integer, intent(in) :: in_groups(:), out_groups(:)
+        character(len=:), allocatable :: code, lists
+        integer :: g, first
+
+        code = "static fad_ffi::Error "//op//"_"//kind//"_ffi_impl(cudaStream_t stream, "// &
+            "fad_ffi::Span<const int64_t> ints, int64_t nan_on_error, "// &
+            "fad_ffi::RemainingArgs args, fad_ffi::RemainingRets rets)"//nl//"{"//nl// &
+            "    fad_ffi::Error error = fad_ffi::Error::Success();"//nl
+        lists = ""
+        first = 0
+        do g = 1, size(in_groups)
+            code = code//"    void *in"//itoa(g)//"["//itoa(max(1, in_groups(g)))//"];"//nl// &
+                "    error = fad_ffi_args(args, "//itoa(first)//", "//itoa(in_groups(g))// &
+                ", in"//itoa(g)//");"//nl//"    if (error.failure()) return error;"//nl
+            lists = lists//"in"//itoa(g)//", "
+            first = first + in_groups(g)
+        end do
+        code = code//"    void *out["//itoa(max(1, sum(out_groups)))//"];"//nl// &
+            "    size_t bytes["//itoa(max(1, sum(out_groups)))//"];"//nl// &
+            "    error = fad_ffi_rets(rets, 0, "//itoa(sum(out_groups))//", out, bytes);"//nl// &
+            "    if (error.failure()) return error;"//nl
+        first = 0
+        do g = 1, size(out_groups)
+            lists = lists//"out + "//itoa(first)//", "
+            first = first + out_groups(g)
+        end do
+        code = code//"    char message[256] = """";"//nl// &
+            "    const int status = "//op//"_"//kind//"(ints.begin(), "//lists// &
+            "stream, message, sizeof message);"//nl// &
+            "    return fad_ffi_status(status, message, nan_on_error, out, bytes, "// &
+            itoa(sum(out_groups))//", stream);"//nl//"}"//nl// &
+            "XLA_FFI_DEFINE_HANDLER_SYMBOL("//op//"_"//kind//"_ffi, "//op//"_"//kind// &
+            "_ffi_impl,"//nl// &
+            "    fad_ffi::Ffi::Bind()"//nl// &
+            "        .Ctx<fad_ffi::PlatformStream<cudaStream_t>>()"//nl// &
+            "        .Attr<fad_ffi::Span<const int64_t>>(""ints"")"//nl// &
+            "        .Attr<int64_t>(""nan_on_error"")"//nl// &
+            "        .RemainingArgs()"//nl// &
+            "        .RemainingRets());"//nl//nl
+    end function ffi_handler
 
     ! Text pieces --------------------------------------------------------
 

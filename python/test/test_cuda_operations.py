@@ -227,9 +227,72 @@ def test_refusals(cuda_library, torch_cuda):
     strided = torch.tensor(np.repeat(u, 2), device="cuda")[::2]
     with pytest.raises(ValueError, match="contiguous"):
         resid(strided, torch.tensor(p, device="cuda"))
-    jax = pytest.importorskip("fortad.jax")
-    with pytest.raises(NotImplementedError, match="XLA FFI"):
-        jax.function(cuda_library.op("resid"))
+
+
+@pytest.fixture(scope="module")
+def jax_cuda():
+    jax = pytest.importorskip("jax")
+    import fortad.jax  # noqa: F401
+    jax.config.update("jax_enable_x64", True)
+    try:
+        jax.devices("cuda")
+    except RuntimeError:
+        pytest.skip("JAX sees no CUDA device")
+    return jax
+
+
+def test_jax(cuda_library, library, jax_cuda):
+    """Value and gradient through the XLA FFI handlers, under jit and vmap."""
+    jax = jax_cuda
+    jnp = jax.numpy
+    resid = fortad.jax.function(cuda_library.op("resid"))
+    u, p, w = resid_data()
+    cpu = library.op("resid")
+    ub, pb = cpu.vjp((u, p), (w,))
+    rs, ubs, pbs = resid_scales(u, p, w)
+
+    gpu = jax.devices("cuda")[0]
+    ud, pd, wd = (jax.device_put(jnp.asarray(v), gpu) for v in (u, p, w))
+    loss = jax.jit(lambda u, p: jnp.sum(wd*resid(u, p)))
+    r = jax.jit(resid)(ud, pd)
+    assert r.devices() == {gpu}
+    close(np.asarray(r), cpu(u, p), rs)
+    gu, gp = jax.jit(jax.grad(loss, argnums=(0, 1)))(ud, pd)
+    close(np.asarray(gu), ub, ubs)
+    close(float(gp), pb, pbs, tol=1e-13)
+
+    # vmap over a batch of p, one call per element.
+    ps = jnp.array([0.5, 1.3, 2.0])
+    batch = jax.vmap(lambda p: resid(ud, p))(jax.device_put(ps, gpu))
+    for row, q in zip(np.asarray(batch), np.asarray(ps)):
+        close(row, cpu(u, np.float64(q)), resid_scales(u, q, w)[0])
+
+    pair = fortad.jax.function(cuda_library.op("pair"))
+    a, b, s, t, wx, wy = pair_data()
+    def pair_loss(*v):
+        x, y = pair(*v)
+        return jnp.sum(wx*x + wy*y)
+    grads = jax.jit(jax.grad(pair_loss, argnums=(0, 1, 2, 3)))(*(jnp.asarray(v) for v in (a, b, s, t)))
+    want = library.op("pair").vjp((a, b, s, t), (wx, wy))
+    for got, ref in zip(grads, want):
+        np.testing.assert_allclose(np.asarray(got).reshape(np.shape(ref)), ref, rtol=1e-12,
+                                   atol=1e-13*np.max(np.abs(ref)))
+
+
+def test_jax_errors(cuda_library, jax_cuda):
+    """A failing call raises with the operation's message, or gives NaN."""
+    jax = jax_cuda
+    jnp = jax.numpy
+    op = cuda_library.op("resid")
+    u = jnp.ones(4)
+    # The handler sees the extent from `ints`; a negative one is invalid input.
+    bad = fortad.jax._targets(op)["value"]
+    call = jax.ffi.ffi_call(bad, jax.ShapeDtypeStruct((4,), jnp.float64))
+    with pytest.raises(Exception, match="n is negative"):
+        call(u, jnp.float64(1.0), ints=np.array([-1], np.int64),
+             nan_on_error=np.int64(0)).block_until_ready()
+    out = call(u, jnp.float64(1.0), ints=np.array([-1], np.int64), nan_on_error=np.int64(1))
+    assert np.all(np.isnan(np.asarray(out)))
 
 
 def test_repeatable(cuda_library, torch_cuda):
