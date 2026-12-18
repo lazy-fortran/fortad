@@ -4,13 +4,15 @@ program test_kernel_lower_oracle
     !!
     !!   f(x, y, c) = c x^2 / (1 + y^2) - exp(-x y) + sqrt(x) y^3 - tanh(-y)
     !!
-    !! with one temporary and both accumulating adjoints. The JVP and the VJP
-    !! of f are lowered; fortgen's Fortran and fortad's Fortran run side by
-    !! side at five points. The lowered IR computes each subexpression once
-    !! and has no node that feeds no output. Loops, branches, calls, arrays, unknown functions
-    !! and unset outputs are refused by name.
+    !! with one temporary, and the five fortnum kernels of fortad#20: det2,
+    !! det3, dawson_outer_value, and erf and erfc per element. For each, the
+    !! JVP and the VJP are lowered, and fortgen's Fortran and fortad's
+    !! Fortran run side by side at five points. The lowered IR computes each
+    !! subexpression once and has no node that feeds no output. Loops,
+    !! branches, calls, arrays, unknown functions and unset outputs are
+    !! refused by name.
     use fortad, only: fad_jvp, fad_vjp, fad_result_t
-    use fortad_ir, only: fad_proc_t
+    use fortad_ir, only: fad_proc_t, FAD_INTENT_IN, FAD_INTENT_OUT
     use fortad_lower, only: lower_source, lower_status_t
     use fortad_kernel_lower, only: lower_straight_line
     use fortgen_kernel_ir, only: kernel_ir_t, IR_SYMBOL
@@ -20,25 +22,32 @@ program test_kernel_lower_oracle
     implicit none
 
     character(len=1), parameter :: nl = achar(10)
-    character(len=:), allocatable :: source, dir, fortgen_code
-    type(fad_result_t) :: jvp, vjp
-    integer :: stat, unit
+    character(len=:), allocatable :: dir, fortad_code, fortgen_code, calls
+    integer :: stat, unit, n_kernels
 
-    source = "subroutine f(x, y, c, r)"//nl// &
-        "    implicit none"//nl// &
-        "    real(8), intent(in) :: x, y, c"//nl// &
-        "    real(8), intent(out) :: r"//nl// &
-        "    real(8) :: t"//nl// &
-        "    t = x*x/(1.0d0 + y**2)"//nl// &
-        "    r = c*t - exp(-x*y) + sqrt(x)*y**3 - tanh(-y)"//nl// &
-        "end subroutine f"//nl
-    jvp = fad_jvp(source, ["x", "y", "c"], name="f_jvp")
-    vjp = fad_vjp(source, ["x", "y", "c"], dependent="r", name="f_vjp", with_primal=.false.)
-    if (.not. jvp%ok .or. .not. vjp%ok) then
-        print *, "FAIL: fortad: ", jvp%message, vjp%message
-        error stop 1
-    end if
-    fortgen_code = lowered(jvp%code, "f_jvp", "k_jvp")//nl//lowered(vjp%code, "f_vjp", "k_vjp")
+    fortad_code = ""
+    fortgen_code = ""
+    calls = ""
+    n_kernels = 0
+    call compare("f", "real(8), intent(in) :: x, y, c"//nl// &
+        "real(8), intent(out) :: r"//nl//"real(8) :: t"//nl// &
+        "t = x*x/(1.0d0 + y**2)"//nl//"r = c*t - exp(-x*y) + sqrt(x)*y**3 - tanh(-y)", &
+        ["x", "y", "c"], "x, y, c, r", "r")
+    call compare("det2", "real(8), intent(in) :: a, b, c, d"//nl// &
+        "real(8), intent(out) :: value"//nl//"value = a*d - c*b", &
+        ["a", "b", "c", "d"], "a, b, c, d, value", "value")
+    call compare("det3", "real(8), intent(in) :: a, b, c, d, f, g, h, j, k"//nl// &
+        "real(8), intent(out) :: value"//nl// &
+        "value = a*(f*k - j*g) - d*(b*k - j*c) + h*(b*g - f*c)", &
+        ["a", "b", "c", "d", "f", "g", "h", "j", "k"], "a, b, c, d, f, g, h, j, k, value", &
+        "value")
+    call compare("dawson_outer_value", "real(8), intent(in) :: f"//nl// &
+        "real(8), intent(out) :: value"//nl//"value = sin(f) + f**2", ["f"], "f, value", &
+        "value")
+    call compare("erf_point", "real(8), intent(in) :: x"//nl// &
+        "real(8), intent(out) :: value"//nl//"value = erf(x)", ["x"], "x, value", "value")
+    call compare("erfc_point", "real(8), intent(in) :: x"//nl// &
+        "real(8), intent(out) :: value"//nl//"value = erfc(x)", ["x"], "x, value", "value")
 
     call refused("loop", "subroutine g(x, r)"//nl//"real(8), intent(in) :: x"//nl// &
         "real(8), intent(out) :: r"//nl//"integer :: i"//nl//"r = x"//nl// &
@@ -68,12 +77,33 @@ program test_kernel_lower_oracle
     dir = "build/oracle_kernel_lower"
     call execute_command_line("mkdir -p "//dir, exitstat=stat)
     open (newunit=unit, file=dir//"/kernels.f90", status="replace", action="write")
-    write (unit, '(a)') "module fortad_side"//nl//"contains"//nl//jvp%code//nl//vjp%code// &
-        nl//"end module fortad_side"//nl//"module fortgen_side"//nl//"contains"//nl// &
+    write (unit, '(a)') "module fortad_side"//nl//"contains"//nl//fortad_code// &
+        "end module fortad_side"//nl//"module fortgen_side"//nl//"contains"//nl// &
         fortgen_code//nl//"end module fortgen_side"
     close (unit)
     open (newunit=unit, file=dir//"/driver.f90", status="replace", action="write")
-    write (unit, '(a)') driver_text()
+    write (unit, '(a)') &
+        "program driver"//nl// &
+        "    use fortad_side"//nl// &
+        "    use fortgen_side"//nl// &
+        "    implicit none"//nl// &
+        "    real(8) :: v(40), p(40), q(40), worst"//nl// &
+        "    integer :: point, i"//nl// &
+        "    worst = 0d0"//nl// &
+        "    do point = 1, 5"//nl// &
+        "        do i = 1, size(v)"//nl// &
+        "            v(i) = 0.15d0*point + 0.11d0*i - 0.3d0*mod(i, 3)"//nl// &
+        "        end do"//nl// &
+        "        p = 0d0"//nl// &
+        "        q = 0d0"//nl// &
+        calls// &
+        "        do i = 1, size(p)"//nl// &
+        "            worst = max(worst, abs(p(i) - q(i))/max(abs(p(i)), abs(q(i)), 1d-300))"//nl// &
+        "        end do"//nl// &
+        "    end do"//nl// &
+        "    print *, 'kernel pairs', "//itoa(n_kernels)//", ' largest relative difference', worst"//nl// &
+        "    if (worst > 1d-14) error stop 1"//nl// &
+        "end program driver"//nl
     close (unit)
     call execute_command_line("cd "//dir//" && gfortran -O0 -o run kernels.f90 driver.f90 "// &
         "> build.log 2>&1 && ./run > out.txt 2>&1", exitstat=stat)
@@ -83,19 +113,44 @@ program test_kernel_lower_oracle
         call show_file(dir//"/out.txt")
         error stop 1
     end if
+    call show_file(dir//"/out.txt")
     print *, "test_kernel_lower_oracle: passed"
 
 contains
 
-    function lowered(code, name, kernel) result(text)
-        !! fortgen's Fortran subroutine `kernel` for fortad's procedure `name`.
-        character(len=*), intent(in) :: code, name, kernel
-        character(len=:), allocatable :: text, message
+    subroutine compare(name, body, independents, dummies, output)
+        !! JVP and VJP of `subroutine name(dummies)` with `body`, each by
+        !! fortad and lowered through fortgen, and the driver calls of both.
+        character(len=*), intent(in) :: name, body, dummies, output
+        character(len=*), intent(in) :: independents(:)
+        character(len=:), allocatable :: source
+        type(fad_result_t) :: jvp, vjp
+
+        source = "subroutine "//name//"("//dummies//")"//nl//"implicit none"//nl// &
+            body//nl//"end subroutine "//name//nl
+        jvp = fad_jvp(source, independents, name=name//"_jvp")
+        vjp = fad_vjp(source, independents, dependent=output, name=name//"_vjp", &
+            with_primal=.false.)
+        if (.not. jvp%ok .or. .not. vjp%ok) then
+            print *, "FAIL: fortad ", name, ": ", jvp%message, vjp%message
+            error stop 1
+        end if
+        call add_kernel(jvp%code, name//"_jvp")
+        call add_kernel(vjp%code, name//"_vjp")
+    end subroutine compare
+
+    subroutine add_kernel(code, name)
+        !! fortgen's subroutine k_<name> for fortad's `name`, and calls of both
+        !! with input k at v(k), fortad's output k into p(k) and fortgen's into
+        !! q(k), numbering the dummies in order.
+        character(len=*), intent(in) :: code, name
+        character(len=:), allocatable :: message, ins_list, outs_p, outs_q, all_p
         type(fad_proc_t) :: proc
         type(lower_status_t) :: lstat
         type(kernel_ir_t) :: ir
         type(kernel_emit_spec_t) :: spec
-        character(len=8), allocatable :: ins(:), outs(:)
+        character(len=64), allocatable :: ins(:), outs(:)
+        integer :: i, di, n_in, n_out
         logical :: ok
 
         call lower_source(code, proc, lstat, name)
@@ -103,37 +158,57 @@ contains
             print *, "FAIL: cannot read ", name, ": ", lstat%message
             error stop 1
         end if
-        if (name == "f_jvp") then
-            ins = ["x  ", "x_d", "y  ", "y_d", "c  ", "c_d"]
-            outs = ["r  ", "r_d"]
-        else
-            ins = ["x  ", "y  ", "c  ", "r_b"]
-            outs = ["x_b", "y_b", "c_b"]
-        end if
-        call lower_straight_line(proc, ins, outs, ir, ok, message)
+        allocate (ins(size(proc%params)), outs(size(proc%params)))
+        n_in = 0
+        n_out = 0
+        ins_list = ""
+        outs_p = ""
+        outs_q = ""
+        all_p = ""
+        do i = 1, size(proc%params)
+            di = proc%decl_index(trim(proc%params(i)))
+            if (i > 1) all_p = all_p//", "
+            if (proc%decls(di)%intent == FAD_INTENT_IN) then
+                n_in = n_in + 1
+                ins(n_in) = proc%params(i)
+                ins_list = ins_list//"v("//itoa(i)//"), "
+                all_p = all_p//"v("//itoa(i)//")"
+            else if (proc%decls(di)%intent == FAD_INTENT_OUT) then
+                n_out = n_out + 1
+                outs(n_out) = proc%params(i)
+                if (n_out > 1) outs_q = outs_q//", "
+                outs_q = outs_q//"q("//itoa(i)//")"
+                all_p = all_p//"p("//itoa(i)//")"
+            else
+                print *, "FAIL: ", name, ": ", trim(proc%params(i)), " is neither in nor out"
+                error stop 1
+            end if
+        end do
+        call lower_straight_line(proc, ins(:n_in), outs(:n_out), ir, ok, message)
         if (.not. ok) then
             print *, "FAIL: lowering ", name, ": ", message
             error stop 1
         end if
         call require_shared_and_live(ir, name)
-        spec%name = str(kernel)
-        allocate (spec%args(size(ins)), spec%outputs(size(outs)))
-        block
-            integer :: k
-            do k = 1, size(ins)
-                spec%args(k) = str(trim(ins(k)))
-            end do
-            do k = 1, size(outs)
-                spec%outputs(k) = str(trim(outs(k)))
-            end do
-        end block
+        spec%name = str("k_"//name)
+        allocate (spec%args(n_in), spec%outputs(n_out))
+        do i = 1, n_in
+            spec%args(i) = str(trim(ins(i)))
+        end do
+        do i = 1, n_out
+            spec%outputs(i) = str(trim(outs(i)))
+        end do
         spec%target = TARGET_FORTRAN_CPU
-        text = chars(emit_fortran_kernel_ir(ir, spec, ok, message))
+        fortgen_code = fortgen_code//chars(emit_fortran_kernel_ir(ir, spec, ok, message))//nl
         if (.not. ok) then
             print *, "FAIL: fortgen ", name, ": ", message
             error stop 1
         end if
-    end function lowered
+        fortad_code = fortad_code//code//nl
+        calls = calls//"        call "//name//"("//all_p//")"//nl// &
+            "        call k_"//name//"("//ins_list//outs_q//")"//nl
+        n_kernels = n_kernels + 1
+    end subroutine add_kernel
 
     subroutine require_shared_and_live(ir, name)
         !! Each subexpression is one node, and every node other than a symbol
@@ -201,41 +276,6 @@ contains
         end if
     end subroutine refused
 
-    function driver_text() result(text)
-        character(len=:), allocatable :: text
-
-        ! The JVP has r = f; tangents and cotangents are fixed directions.
-        text = &
-            "program driver"//nl// &
-            "    use fortad_side"//nl// &
-            "    use fortgen_side"//nl// &
-            "    implicit none"//nl// &
-            "    real(8) :: x, y, c, r1, r2, d1, d2, xb1, yb1, cb1, xb2, yb2, cb2, rb"//nl// &
-            "    real(8) :: worst"//nl// &
-            "    integer :: k"//nl// &
-            "    worst = 0d0"//nl// &
-            "    do k = 1, 5"//nl// &
-            "        x = 0.3d0*k"//nl// &
-            "        y = 1.1d0 - 0.4d0*k"//nl// &
-            "        c = 0.7d0 + 0.2d0*k"//nl// &
-            "        rb = 1.5d0 - 0.3d0*k"//nl// &
-            "        call f_jvp(x, 0.4d0, y, -1.2d0, c, 0.9d0, r1, d1)"//nl// &
-            "        call k_jvp(x, 0.4d0, y, -1.2d0, c, 0.9d0, r2, d2)"//nl// &
-            "        call f_vjp(x, y, c, rb, xb1, yb1, cb1)"//nl// &
-            "        call k_vjp(x, y, c, rb, xb2, yb2, cb2)"//nl// &
-            "        worst = max(worst, rel(r1, r2), rel(d1, d2), rel(xb1, xb2), "// &
-            "rel(yb1, yb2), rel(cb1, cb2))"//nl// &
-            "    end do"//nl// &
-            "    print *, 'largest relative difference', worst"//nl// &
-            "    if (worst > 1d-14) error stop 1"//nl// &
-            "contains"//nl// &
-            "    real(8) function rel(a, b)"//nl// &
-            "        real(8), intent(in) :: a, b"//nl// &
-            "        rel = abs(a - b)/max(abs(a), abs(b), 1d-300)"//nl// &
-            "    end function rel"//nl// &
-            "end program driver"//nl
-    end function driver_text
-
     subroutine show_file(path)
         character(len=*), intent(in) :: path
         character(len=1024) :: line
@@ -250,5 +290,14 @@ contains
         end do
         close (u)
     end subroutine show_file
+
+    function itoa(n) result(text)
+        integer, intent(in) :: n
+        character(len=:), allocatable :: text
+        character(len=16) :: buf
+
+        write (buf, '(i0)') n
+        text = trim(buf)
+    end function itoa
 
 end program test_kernel_lower_oracle
