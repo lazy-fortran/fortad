@@ -12,7 +12,7 @@ program test_parallel_adjoint_oracle
     character(len=1), parameter :: nl = achar(10)
     type(fad_result_t) :: vjp, jvp, field_vjp, energy_vjp
     character(len=:), allocatable :: dir, stencil, field, energy
-    integer :: stat, unit
+    integer :: stat, unit, probe
 
     dir = "build/oracle_parallel_adjoint"
     call execute_command_line("rm -rf "//dir//" && mkdir -p "//dir//"/lint/src", &
@@ -87,9 +87,11 @@ program test_parallel_adjoint_oracle
         error stop 1
     end if
 
-    call execute_command_line("command -v fo > /dev/null 2>&1", exitstat=stat)
-    if (stat == 0) then
-        call execute_command_line("cd "//dir//"/lint && fo lint > lint.txt 2>&1; "// &
+    stat = 1
+    call execute_command_line("command -v fo > /dev/null 2>&1", exitstat=stat, &
+        cmdstat=probe)
+    if (probe == 0 .and. stat == 0) then
+        call execute_command_line("cd "//dir//"/lint && fo lint --all > lint.txt 2>&1; "// &
             "grep -q 'no issues found' lint.txt", exitstat=stat)
         if (stat /= 0) then
             print *, "FAIL: fo lint reports findings in generated derivatives"
