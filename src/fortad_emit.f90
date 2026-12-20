@@ -921,7 +921,7 @@ contains
         character(len=:), allocatable :: to_names, tofrom_names, name
         character(len=:), allocatable :: private_names, first_names
         integer :: do_stmt, end_stmt, depth, i, pos
-        logical :: live_out
+        logical :: live_out, accumulates
 
         text = "!$omp target teams distribute parallel do"
         acc_text = ACC_MARKER//" parallel loop"
@@ -1000,6 +1000,15 @@ contains
                 ! Every iteration would write the same storage, for example the
                 ! adjoint of a loop-invariant input, so the loop stays serial.
                 if (loop_writes_whole_param(p, do_stmt, end_stmt, name)) return
+                ! A scatter, as in the adjoint of a stencil: iterations meet in
+                ! one element. Accumulations become an array reduction, other
+                ! writes keep the loop serial.
+                if (scatter_param(p, do_stmt, end_stmt, name, accumulates)) then
+                    if (.not. accumulates) return
+                    call append_name(reductions, name)
+                    text = text//" reduction(+:"//name//")"
+                    cycle
+                end if
                 if (loop_writes_param(p, do_stmt, end_stmt, name)) then
                     call append_name(tofrom_names, name)
                 else if (loop_reads_param(p, do_stmt, end_stmt, name)) then
@@ -1331,6 +1340,162 @@ contains
             end if
         end do
     end function loop_writes_param
+
+    logical function scatter_param(p, first, last, name, accumulates) result(scatter)
+        !! The loop writes elements of name through more than one subscript, so
+        !! different iterations may reach one element. accumulates is true when
+        !! every write is name(s) = name(s) + e and the loop reads name nowhere
+        !! else, which an array reduction keeps race-free.
+        type(fad_proc_t), intent(in) :: p
+        integer, intent(in) :: first, last
+        character(len=*), intent(in) :: name
+        logical, intent(out) :: accumulates
+        character(len=:), allocatable :: seen, index_var
+        integer :: i, value, k
+        logical :: self_update
+
+        scatter = .false.
+        accumulates = .true.
+        seen = ""
+        index_var = trim(p%stmts(first)%target)
+        do i = first + 1, last - 1
+            select case (p%stmts(i)%kind)
+            case (FAD_ASSIGN)
+                value = p%stmts(i)%value
+                if (base_name(p%stmts(i)%target) == trim(name)) then
+                    if (len(seen) > 0 .and. index(seen, "|"//trim(p%stmts(i)%target)// &
+                        "|") == 0) scatter = .true.
+                    if (index(seen, "|"//trim(p%stmts(i)%target)//"|") == 0) &
+                        seen = seen//"|"//trim(p%stmts(i)%target)//"|"
+                    self_update = .false.
+                    if (value > 0 .and. value <= p%n_exprs) then
+                        if (p%exprs(value)%kind == FAD_BINOP .and. &
+                            trim(p%exprs(value)%text) == "+") then
+                            if (rendered(p%exprs(value)%args(1)) == &
+                                trim(p%stmts(i)%target)) self_update = &
+                                .not. expression_mentions(p, p%exprs(value)%args(2), name)
+                        end if
+                    end if
+                    if (.not. self_update) accumulates = .false.
+                else if (expression_mentions(p, value, name)) then
+                    accumulates = .false.
+                end if
+            case (FAD_IF)
+                if (expression_mentions(p, p%stmts(i)%value, name)) accumulates = .false.
+            case (FAD_CALL_STMT)
+                if (allocated(p%stmts(i)%call_args)) then
+                    do k = 1, size(p%stmts(i)%call_args)
+                        if (expression_mentions(p, p%stmts(i)%call_args(k), name)) &
+                            accumulates = .false.
+                    end do
+                end if
+            end select
+        end do
+        ! All writes share a dimension subscripted by the loop index alone:
+        ! each iteration keeps to its own slice.
+        if (scatter) scatter = .not. shared_index_dimension(seen, index_var)
+    contains
+        function rendered(idx) result(text)
+            integer, intent(in) :: idx
+            character(len=:), allocatable :: text
+            type(buffer_t) :: tb
+
+            call write_expr(tb, p, idx)
+            text = tb%str()
+        end function rendered
+    end function scatter_param
+
+    logical function shared_index_dimension(targets, index_var) result(shared)
+        !! targets holds |name(s1, ..., sn)| entries; some dimension k has the
+        !! subscript index_var in every entry.
+        character(len=*), intent(in) :: targets, index_var
+        character(len=:), allocatable :: entry, subs
+        integer :: at, finish, k, n
+        logical :: all_k
+
+        shared = .false.
+        n = 0
+        at = 1
+        do
+            if (at >= len(targets)) exit
+            finish = index(targets(at + 1:), "|")
+            entry = targets(at + 1:at + finish - 1)
+            at = at + finish + 1
+            if (index(entry, "(") == 0) return
+            n = max(n, count_subscripts(entry))
+        end do
+        do k = 1, n
+            all_k = .true.
+            at = 1
+            do
+                if (at >= len(targets)) exit
+                finish = index(targets(at + 1:), "|")
+                entry = targets(at + 1:at + finish - 1)
+                at = at + finish + 1
+                subs = subscript_text(entry, k)
+                if (subs /= index_var) all_k = .false.
+            end do
+            if (all_k) then
+                shared = .true.
+                return
+            end if
+        end do
+    contains
+        integer function count_subscripts(text) result(count_subs)
+            character(len=*), intent(in) :: text
+            integer :: j, depth
+
+            count_subs = 1
+            depth = 0
+            do j = index(text, "(") + 1, len(text)
+                if (text(j:j) == "(") depth = depth + 1
+                if (text(j:j) == ")") depth = depth - 1
+                if (text(j:j) == "," .and. depth == 0) count_subs = count_subs + 1
+            end do
+        end function count_subscripts
+
+        function subscript_text(text, which) result(sub)
+            !! Subscript number which of name(s1, ...), without blanks.
+            character(len=*), intent(in) :: text
+            integer, intent(in) :: which
+            character(len=:), allocatable :: sub
+            integer :: j, depth, current, start
+
+            sub = ""
+            depth = 0
+            current = 1
+            start = index(text, "(") + 1
+            do j = start, len(text)
+                if (text(j:j) == "(") depth = depth + 1
+                if (text(j:j) == ")") then
+                    if (depth == 0) then
+                        if (current == which) sub = compact(text(start:j - 1))
+                        return
+                    end if
+                    depth = depth - 1
+                end if
+                if (text(j:j) == "," .and. depth == 0) then
+                    if (current == which) then
+                        sub = compact(text(start:j - 1))
+                        return
+                    end if
+                    current = current + 1
+                    start = j + 1
+                end if
+            end do
+        end function subscript_text
+
+        function compact(text) result(out)
+            character(len=*), intent(in) :: text
+            character(len=:), allocatable :: out
+            integer :: j
+
+            out = ""
+            do j = 1, len(text)
+                if (text(j:j) /= " ") out = out//text(j:j)
+            end do
+        end function compact
+    end function shared_index_dimension
 
     logical function loop_writes_whole_param(p, first, last, name) result(found)
         !! An assignment to the argument itself rather than to one element.
