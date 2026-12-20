@@ -18,7 +18,7 @@ program test_op_cuda_oracle
     character(len=1), parameter :: nl = achar(10)
     type(fad_result_t) :: resid, pair
     character(len=:), allocatable :: dir, nvcc
-    integer :: stat, unit, length
+    integer :: stat, unit, length, probe
 
     dir = "build/oracle_op_cuda"
     call execute_command_line("mkdir -p "//dir, exitstat=stat)
@@ -102,9 +102,12 @@ program test_op_cuda_oracle
         allocate (character(len=length) :: nvcc)
         call get_environment_variable("FORTAD_NVCC", nvcc)
     else
-        call execute_command_line("command -v nvcc > /dev/null 2>&1", exitstat=stat)
+        ! A shell that cannot run the probe also means no nvcc.
+        stat = 1
+        call execute_command_line("command -v nvcc > /dev/null 2>&1", exitstat=stat, &
+            cmdstat=probe)
         nvcc = ""
-        if (stat == 0) nvcc = "nvcc"
+        if (probe == 0 .and. stat == 0) nvcc = "nvcc"
     end if
     if (len(nvcc) == 0) then
         print *, "test_op_cuda_oracle: generation passed; GPU run skipped (no nvcc)"
