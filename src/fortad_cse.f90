@@ -31,8 +31,8 @@ module fortad_cse
     !! a register for a multiply and lose, and hoisting across a branch or a
     !! loop boundary would change what is evaluated.
     use fortad_ir, only: fad_proc_t, fad_expr_t, fad_stmt_t, fad_decl_t, &
-                        expr_var, FAD_CONST, FAD_VAR, FAD_BINOP, FAD_UNOP, &
-                        FAD_CALL, FAD_INDEX, FAD_ASSIGN, FAD_INTENT_NONE
+                        expr_var, &
+                        FAD_CALL, FAD_ASSIGN, FAD_INTENT_NONE
     implicit none
     private
 

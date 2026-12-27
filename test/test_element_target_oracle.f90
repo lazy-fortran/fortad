@@ -11,7 +11,6 @@ program test_element_target_oracle
     !! time, so each element's row of the Jacobian is checked separately. A
     !! scatter that went to the wrong element would still satisfy a single
     !! contracted check.
-    use, intrinsic :: iso_fortran_env, only: dp => real64
     use fortad, only: fad_vjp, fad_result_t
     implicit none
 

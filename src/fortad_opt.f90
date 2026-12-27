@@ -29,8 +29,8 @@ module fortad_opt
     use fortad_ir, only: fad_proc_t, fad_stmt_t, fad_expr_t, expr_var, fad_copy_stmt, &
                          expr_const, expr_binop, FAD_CONST, FAD_VAR, &
                          FAD_BINOP, FAD_UNOP, FAD_CALL, FAD_INDEX, &
-                         FAD_ASSIGN, FAD_DO, FAD_END_DO, FAD_IF, FAD_ELSE, &
-                         FAD_END_IF, FAD_CALL_STMT, fad_decl_t, &
+                         FAD_ASSIGN, FAD_DO, FAD_END_DO, &
+                         fad_decl_t, &
                          FAD_INTENT_NONE
     implicit none
     private
@@ -3096,7 +3096,6 @@ contains
 
     subroutine pack_one_body(p, first, last, n_packed)
         !! Pack every run of adjacent reads in one loop body.
-        use fortad_emit, only: emit_expr
         type(fad_proc_t), intent(inout) :: p
         integer, intent(inout) :: first, last, n_packed
         integer, parameter :: MAX_RUNS = 32, MAX_OFF = 64
@@ -3135,7 +3134,6 @@ contains
     recursive subroutine collect_reads(p, idx, arrays, bases, offsets, nodes, &
                                        n_offsets, n_runs, max_runs, max_off)
         !! Record element reads of the form `array(base + literal)`.
-        use fortad_emit, only: emit_expr
         type(fad_proc_t), intent(in) :: p
         integer, intent(in) :: idx, max_runs, max_off
         character(len=64), intent(inout) :: arrays(:)

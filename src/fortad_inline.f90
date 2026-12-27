@@ -189,6 +189,7 @@ contains
         integer, intent(in) :: at, tag
         type(inline_status_t), intent(inout) :: status
         type(binding_t) :: binds(MAX_BINDINGS)
+        character(len=:), allocatable :: formal, actual
         integer :: n_binds
 
         call bind_arguments(target, callee, target%stmts(at)%call_args, &
@@ -196,8 +197,12 @@ contains
         if (.not. status%ok) return
 
         call declare_locals(target, callee, binds, n_binds)
-        call splice_body(target, callee, binds, n_binds, at, status, &
-            target%stmts(at)%callback_formal, target%stmts(at)%callback_target)
+        ! Copies, because the statements move while the body is put in.
+        if (allocated(target%stmts(at)%callback_formal)) &
+            formal = target%stmts(at)%callback_formal
+        if (allocated(target%stmts(at)%callback_target)) &
+            actual = target%stmts(at)%callback_target
+        call splice_body(target, callee, binds, n_binds, at, status, formal, actual)
         if (.not. status%ok) return
         ! The body now stands where the call did.
         call drop_stmt(target, at + callee%n_stmts)
