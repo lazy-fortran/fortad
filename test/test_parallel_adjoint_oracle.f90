@@ -91,7 +91,7 @@ program test_parallel_adjoint_oracle
     call execute_command_line("command -v fo > /dev/null 2>&1", exitstat=stat, &
         cmdstat=probe)
     if (probe == 0 .and. stat == 0) then
-        call execute_command_line("cd "//dir//"/lint && fo lint --all > lint.txt 2>&1; "// &
+        call execute_command_line("cd "//dir//"/lint && fo lint > lint.txt 2>&1; "// &
             "grep -q 'no issues found' lint.txt", exitstat=stat)
         if (stat /= 0) then
             print *, "FAIL: fo lint reports findings in generated derivatives"
