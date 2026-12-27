@@ -2,7 +2,6 @@ program test_local_element_adjoint_oracle
     !! Reverse mode must declare one adjoint array for a local array whose
     !! elements are assigned outside a loop.  The oracle is an independent
     !! central-difference gradient of the original scalar map.
-    use, intrinsic :: iso_fortran_env, only: dp => real64
     use fortad, only: fad_vjp, fad_result_t
     implicit none
 

@@ -38,7 +38,7 @@ module fortad_reverse_loop
     use fortad_registry, only: call_rule_has_intents
     use fortad_ir, only: fad_proc_t, fad_base_name, &
         FAD_ASSIGN, FAD_DO, FAD_END_DO, FAD_IF, FAD_ELSE, &
-        FAD_END_IF, FAD_VAR, FAD_INDEX, FAD_BINOP, FAD_CONST, &
+        FAD_END_IF, FAD_VAR, FAD_INDEX, FAD_BINOP, &
         FAD_UNOP, FAD_CALL_STMT
     implicit none
     private

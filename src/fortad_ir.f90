@@ -9,7 +9,6 @@ module fortad_ir
     !! The IR is deliberately smaller than Fortran. It carries what a derivative
     !! transformation needs and nothing else; anything outside the supported
     !! subset is refused by name at lowering time rather than mistranslated.
-    use fortad_kinds, only: dp
     implicit none
     private
 

@@ -18,12 +18,11 @@ module fortad_dce
     !! the body is a read of the *next* iteration's value.
     use fortad_ir, only: fad_proc_t, fad_stmt_t, fad_decl_t, fad_base_name, &
         copy_decl, &
-        FAD_VAR, FAD_INDEX, FAD_ASSIGN, FAD_DO, FAD_END_DO, &
+        FAD_VAR, FAD_ASSIGN, FAD_DO, FAD_END_DO, &
         FAD_IF, FAD_ELSE, FAD_END_IF, FAD_CALL_STMT, &
         FAD_SELECT_TYPE, FAD_TYPE_IS, FAD_CLASS_IS, FAD_CLASS_DEFAULT, &
         FAD_END_SELECT, FAD_DIRECTIVE, &
-        FAD_ALLOCATE, FAD_DEALLOCATE, FAD_MOVE_ALLOC, &
-        FAD_INTENT_NONE
+        FAD_ALLOCATE, FAD_DEALLOCATE, FAD_MOVE_ALLOC
     implicit none
     private
 

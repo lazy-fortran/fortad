@@ -3,7 +3,7 @@ module fortad_lower_statements
     use fortfront_ast, only: ast_arena_t, module_node, assignment_node, &
         binary_op_node, identifier_node, literal_node, array_literal_node, &
         call_or_subscript_node, declaration_node, do_loop_node, if_node, &
-        parameter_declaration_node, subroutine_call_node, use_statement_node, &
+        subroutine_call_node, use_statement_node, &
         comment_node, allocate_statement_node, deallocate_statement_node, &
         pointer_assignment_node, return_node, get_source_line, directive_node, &
         implicit_statement_node
@@ -35,9 +35,9 @@ module fortad_lower_statements
     use frontend_compiler_control_queries, only: control_statement_query_t, &
         query_control_statement, CONTROL_SELECT_RANK, select_rank_arm_query_t
     use fortad_ir, only: fad_proc_t, fad_expr_t, fad_stmt_t, fad_decl_t, &
-        expr_const, expr_var, expr_binop, expr_unop, expr_call, &
+        expr_const, expr_var, expr_binop, expr_unop, &
         fad_set_expr_call, &
-        fad_base_name, copy_decl, &
+        copy_decl, &
         FAD_ASSIGN, FAD_DO, FAD_END_DO, FAD_IF, FAD_ELSE, &
         FAD_END_IF, FAD_VAR, FAD_INDEX, FAD_CALL_STMT, FAD_INTENT_NONE, &
         FAD_INTENT_IN, FAD_INTENT_OUT, FAD_INTENT_INOUT, &

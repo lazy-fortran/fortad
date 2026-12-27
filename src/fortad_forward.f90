@@ -7,7 +7,7 @@ module fortad_forward
     !! structural zero produce no code at all: that is activity analysis falling
     !! out of the zero-aware rule builders rather than being a separate pass.
     use fortad_ir, only: fad_proc_t, fad_expr_t, fad_stmt_t, fad_decl_t, &
-        expr_const, expr_var, expr_binop, expr_unop, expr_call, &
+        expr_const, expr_var, &
         fad_base_name, fad_suffix_name, &
         FAD_CONST, FAD_VAR, FAD_BINOP, FAD_UNOP, FAD_CALL, &
         FAD_INDEX, FAD_ASSIGN, FAD_DO, FAD_END_DO, FAD_IF, &

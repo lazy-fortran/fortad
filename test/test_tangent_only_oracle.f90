@@ -10,7 +10,6 @@ program test_tangent_only_oracle
     !! The oracle is central differences on the untouched kernel. The agreement
     !! between the two generated routines is a separate check: it pins that
     !! dropping the primal removed only dead code.
-    use, intrinsic :: iso_fortran_env, only: dp => real64
     use fortad, only: fad_jvp, fad_vjp, fad_result_t
     implicit none
 
