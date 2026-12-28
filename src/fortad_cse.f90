@@ -240,7 +240,7 @@ contains
         allocate (args(size(p%exprs(idx)%args)))
         changed = .false.
         do i = 1, size(args)
-            args(i) = substitute(p, p%exprs(idx)%args(i), bound)
+            args(i) = substitute(p, (p%exprs(idx)%args(i)), bound)
             if (args(i) /= p%exprs(idx)%args(i)) changed = .true.
         end do
         if (.not. changed) return

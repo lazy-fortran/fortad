@@ -287,6 +287,7 @@ contains
         integer, intent(in) :: at, tag
         type(inline_status_t), intent(inout) :: status
         type(binding_t) :: binds(MAX_BINDINGS)
+        character(len=:), allocatable :: formal, actual
         integer :: n_binds, site, result_expr, i
 
         site = find_call(target, target%stmts(at)%value, callee)
@@ -301,8 +302,10 @@ contains
             target%exprs(site)%call_arg_names, binds, n_binds, .false., tag, status)
         if (.not. status%ok) return
         call declare_locals(target, callee, binds, n_binds)
-        call splice_body(target, callee, binds, n_binds, at, status, &
-            target%exprs(site)%callback_formal, target%exprs(site)%callback_target)
+        ! Copies, because the expressions move while the body is put in.
+        if (allocated(target%exprs(site)%callback_formal)) formal = target%exprs(site)%callback_formal
+        if (allocated(target%exprs(site)%callback_target)) actual = target%exprs(site)%callback_target
+        call splice_body(target, callee, binds, n_binds, at, status, formal, actual)
         if (.not. status%ok) return
 
         ! The call now stands for whatever the callee left in its result.

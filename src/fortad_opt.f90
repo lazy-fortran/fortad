@@ -2350,7 +2350,7 @@ contains
             n = size(p%exprs(idx)%args)
             changed = .false.
             do i = 1, n
-                child = canonicalise_in(p, p%exprs(idx)%args(i))
+                child = canonicalise_in(p, (p%exprs(idx)%args(i)))
                 if (child > 0 .and. child /= p%exprs(idx)%args(i)) then
                     p%exprs(idx)%args(i) = child
                     changed = .true.
