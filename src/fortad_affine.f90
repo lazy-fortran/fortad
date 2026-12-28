@@ -370,7 +370,7 @@ contains
             call value_form(p, idx, f)
             return
         case (FAD_UNOP)
-            call form_of(p, p%exprs(idx)%args(1), table, carrier, l)
+            call form_of(p, (p%exprs(idx)%args(1)), table, carrier, l)
             if (.not. l%affine) return
             if (trim(p%exprs(idx)%text) /= "-") then
                 if (.not. reads(p, idx, carrier)) call value_form(p, idx, f)
@@ -386,9 +386,9 @@ contains
         end select
 
         op = trim(p%exprs(idx)%text)
-        call form_of(p, p%exprs(idx)%args(1), table, carrier, l)
+        call form_of(p, (p%exprs(idx)%args(1)), table, carrier, l)
         if (.not. l%affine) return
-        call form_of(p, p%exprs(idx)%args(2), table, carrier, r)
+        call form_of(p, (p%exprs(idx)%args(2)), table, carrier, r)
         if (.not. r%affine) return
 
         select case (op)
