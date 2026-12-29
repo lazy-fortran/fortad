@@ -11,3 +11,4 @@ build-*/
 build/
 .provenance/
 __pycache__/
+*.egg-info/
