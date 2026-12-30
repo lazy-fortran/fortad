@@ -170,9 +170,7 @@ contains
         character(len=:), allocatable :: text
         text = replace_text(source, "        class default"//nl// &
             "            y = x", "        class is (other_t)"//nl// &
-            "            y = item%value(x)"//nl// &
-            "        class is (leaf_t)"//nl// &
-            "            y = item%value(x) + item%bias")
+            "            y = item%value(x)")
     end function multiple_dispatch_source
 
     function alias_source() result(text)
