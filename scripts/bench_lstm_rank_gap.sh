@@ -29,9 +29,9 @@ subroutine lstm(n, z, y)
 end subroutine lstm
 EOF
 
-fo exec fortad --mode reverse --indep z --name lstm_vjp \
+fo run fortad --mode reverse --indep z --name lstm_vjp \
     --output "$tmp/lstm_vjp.f90" "$tmp/lstm.f90" >/dev/null
-fo exec --no-build fortad --mode reverse --indep z --no-primal \
+fo run fortad --mode reverse --indep z --no-primal \
     --name lstm_grad --output "$tmp/lstm_grad.f90" "$tmp/lstm.f90" >/dev/null
 
 "$flang" -O3 -c "$tmp/lstm_vjp.f90" -o "$tmp/lstm_vjp.o" \
