@@ -53,7 +53,7 @@ program test_polymorphic_component_move_oracle
         "    print *, 'polymorphic component MOVE_ALLOC oracle pass'"//nl// &
         "end program driver"//nl
     call write_file(dir//"/driver.f90", driver)
-    call execute_command_line("gfortran -std=f2018 -O2 -o "//dir//"/run "// &
+    call execute_command_line("gfortran -J"//dir//" -std=f2018 -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/generated.f90 "//dir//"/driver.f90 > "// &
         dir//"/build.log 2>&1", exitstat=stat)
     if (stat /= 0) then

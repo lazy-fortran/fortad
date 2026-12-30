@@ -78,7 +78,7 @@ program test_component_dependent_vjp_oracle
     write (unit, '(a)') vjp%code
     close (unit)
     call write_driver(explicit_driver, 'component_dependent_derivatives')
-    command = 'gfortran -std=f2018 -Wall -Wextra -O2 -o '//quote(explicit_exe)// &
+    command = 'gfortran -J'//dir//' -std=f2018 -Wall -Wextra -O2 -o '//quote(explicit_exe)// &
         ' '//quote(source_path)//' '//quote(explicit_path)//' '// &
         quote(explicit_driver)//' > '//quote(dir//'/explicit_build.log')// &
         ' 2>&1'
@@ -104,7 +104,7 @@ program test_component_dependent_vjp_oracle
             error stop 'automatic component-dependent VJP generation failed'
         end if
         call write_driver(cli_driver, 'component_dependent_case_vjp_mod')
-        command = 'gfortran -std=f2018 -Wall -Wextra -O2 -o '//quote(cli_exe)// &
+        command = 'gfortran -J'//dir//' -std=f2018 -Wall -Wextra -O2 -o '//quote(cli_exe)// &
             ' '//quote(source_path)//' '//quote(cli_path)//' '// &
             quote(cli_driver)//' > '//quote(dir//'/cli_build.log')//' 2>&1'
         call execute_command_line(command, wait=.true., exitstat=stat)

@@ -82,7 +82,7 @@ program test_allocatable_component_reallocation_oracle
         "    print *, 'allocatable component reallocation oracle pass'"//nl// &
         "end program driver"//nl
     call write_file(dir//"/driver.f90", driver)
-    call execute_command_line("gfortran -std=f2018 -O2 -o "//dir//"/run "// &
+    call execute_command_line("gfortran -J"//dir//" -std=f2018 -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/derivatives.f90 "//dir//"/driver.f90", &
         exitstat=stat)
     if (stat /= 0) error stop 8

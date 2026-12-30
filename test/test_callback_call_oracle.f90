@@ -109,7 +109,7 @@ program test_callback_call_oracle
         "end program driver"//nl
     call write_file(dir//"/driver.f90", driver)
 
-    call execute_command_line("gfortran -std=f2018 -pedantic-errors -Wall "// &
+    call execute_command_line("gfortran -J"//dir//" -std=f2018 -pedantic-errors -Wall "// &
         "-Wextra -fimplicit-none -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/derivatives.f90 "//dir//"/driver.f90 > "// &
         dir//"/build.log 2>&1", exitstat=stat)

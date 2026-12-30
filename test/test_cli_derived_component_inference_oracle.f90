@@ -26,7 +26,7 @@ program test_cli_derived_component_inference_oracle
     call execute_command_line(command, wait=.true., exitstat=stat)
     if (stat /= 0) error stop 'automatic derived-component inference failed'
 
-    command = 'gfortran -std=f2018 -O2 -o '//quote(executable_path)//' '// &
+    command = 'gfortran -J'//dir//' -std=f2018 -O2 -o '//quote(executable_path)//' '// &
         quote(source_path)//' '//quote(output_path)//' '//quote(driver_path)
     call execute_command_line(command, wait=.true., exitstat=stat)
     if (stat /= 0) then
