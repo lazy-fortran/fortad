@@ -279,9 +279,9 @@ contains
             "        end function value_iface"//nl// &
             "    end interface"//nl// &
             "contains"//nl// &
-            "    pure function top(x) result(y)"//nl// &
+            "    pure function top(model, x) result(y)"//nl// &
+            "        class(base_t), intent(in) :: model"//nl// &
             "        real(8), intent(in) :: x"//nl// &
-            "        type(base_t) :: model"//nl// &
             "        real(8) :: y"//nl// &
             "        y = model%value(x)"//nl// &
             "    end function top"//nl// &

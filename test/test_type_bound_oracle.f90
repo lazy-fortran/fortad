@@ -48,18 +48,18 @@ program test_type_bound_oracle
     call check_pass_case(named_pass_source(), "named_pass")
     call check_pass_case(nopass_source(), "nopass_case")
     call check_pass_case(nopass_scope_source(), "nopass_scope_case")
-    call expect_refusal(ambiguous_source(), "ambiguous type", "ambiguous")
+    call check_pass_case(same_name_source(), "same_name_two")
     call check_active_receiver(active_receiver_source())
     call check_active_receiver_subroutine(active_receiver_subroutine_source())
     call expect_refusal(allocatable_receiver_source(), "allocatable receiver", &
         "allocatable receivers")
     call expect_refusal(array_receiver_source(), "array receiver", &
-        "array receivers")
+        "argument has the wrong rank")
     call check_inherited(inherited_source(), "inherited_case")
     call expect_refusal(generic_source(), "generic", "generic")
     call expect_refusal(deferred_source(), "deferred", "deferred")
     call expect_refusal(runtime_dispatch_source(), "runtime dispatch", &
-        "concrete type")
+        "multiple runtime targets")
 
     dir = "build/oracle/type_bound"
     call execute_command_line("mkdir -p "//dir, exitstat=stat)
@@ -593,9 +593,9 @@ contains
             "end module nopass_scope_case"//nl
     end function nopass_scope_source
 
-    function ambiguous_source() result(text)
+    function same_name_source() result(text)
         character(len=:), allocatable :: text
-        text = "module ambiguous_one"//nl// &
+        text = "module same_name_one"//nl// &
             "    type :: box_t"//nl// &
             "    contains"//nl// &
             "        procedure, nopass :: value"//nl// &
@@ -605,8 +605,8 @@ contains
             "        real(8), intent(in) :: x"//nl// &
             "        y = x + 1.0d0"//nl// &
             "    end function value"//nl// &
-            "end module ambiguous_one"//nl// &
-            "module ambiguous_two"//nl// &
+            "end module same_name_one"//nl// &
+            "module same_name_two"//nl// &
             "    type :: box_t"//nl// &
             "    contains"//nl// &
             "        procedure, nopass :: value"//nl// &
@@ -614,15 +614,15 @@ contains
             "contains"//nl// &
             "    pure real(8) function value(x) result(y)"//nl// &
             "        real(8), intent(in) :: x"//nl// &
-            "        y = 2.0d0*x + 3.0d0"//nl// &
+            "        y = 3.0d0*x + 1.0d0"//nl// &
             "    end function value"//nl// &
             "    pure real(8) function top(x) result(y)"//nl// &
             "        real(8), intent(in) :: x"//nl// &
             "        type(box_t) :: b"//nl// &
             "        y = b%value(x)"//nl// &
             "    end function top"//nl// &
-            "end module ambiguous_two"//nl
-    end function ambiguous_source
+            "end module same_name_two"//nl
+    end function same_name_source
 
     function active_receiver_source() result(text)
         character(len=:), allocatable :: text
@@ -771,7 +771,17 @@ contains
             "    contains"//nl// &
             "        procedure, pass(self) :: value"//nl// &
             "    end type box_t"//nl// &
+            "    type, extends(box_t) :: crate_t"//nl// &
+            "    contains"//nl// &
+            "        procedure, pass(self) :: value => crate_value"//nl// &
+            "    end type crate_t"//nl// &
             "contains"//nl// &
+            "    pure function crate_value(self, x) result(y)"//nl// &
+            "        class(crate_t), intent(in) :: self"//nl// &
+            "        real(8), intent(in) :: x"//nl// &
+            "        real(8) :: y"//nl// &
+            "        y = 2.0d0*x"//nl// &
+            "    end function crate_value"//nl// &
             "    pure function value(self, x) result(y)"//nl// &
             "        class(box_t), intent(in) :: self"//nl// &
             "        real(8), intent(in) :: x"//nl// &
@@ -803,9 +813,9 @@ contains
             "        end function value_iface"//nl// &
             "    end interface"//nl// &
             "contains"//nl// &
-            "    pure function top(x) result(y)"//nl// &
+            "    pure function top(b, x) result(y)"//nl// &
+            "        class(box_t), intent(in) :: b"//nl// &
             "        real(8), intent(in) :: x"//nl// &
-            "        type(box_t) :: b"//nl// &
             "        real(8) :: y"//nl// &
             "        y = b%value(x)"//nl// &
             "    end function top"//nl// &

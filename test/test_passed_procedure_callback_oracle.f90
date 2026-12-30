@@ -61,7 +61,7 @@ program test_passed_procedure_callback_oracle
     call expect_refusal(refusal_source("null"), "NULL", "NULL()")
     call expect_refusal(refusal_source("generic"), "generic", "generic")
     call expect_refusal(refusal_source("incompatible"), "incompatible", &
-        "incompatible formal")
+        "a procedure with other arguments or another result is expected")
     call expect_refusal(refusal_source("dynamic"), "dynamic", "unresolved")
     call expect_refusal(refusal_source("alias"), "alias", "unresolved")
     call expect_refusal(global_source(), "global", "global mutable")

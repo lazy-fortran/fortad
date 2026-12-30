@@ -132,14 +132,10 @@ contains
         character(len=:), allocatable :: text
 
         text = unlimited_assignment_source()
-        text = replace_text(text, "        type is (child_t)"//nl// &
-            "            owner%scale = 4.0d0*x", &
-            "        type is (child_t)"//nl// &
-            "            owner%scale = 4.0d0*x"//nl// &
-            "            y = owner%scale*x"//nl// &
+        text = replace_text(text, "        type is (child_t)"//nl, &
             "        type is (base_t)"//nl// &
-            "            owner%scale = 5.0d0*x"//nl// &
-            "            y = owner%scale*x")
+            "            y = 5.0d0*x"//nl// &
+            "        type is (child_t)"//nl)
         text = replace_text(text, "module unlimited_assignment_case", &
             "module unlimited_ambiguous_case")
         text = replace_text(text, "end module unlimited_assignment_case", &
@@ -150,13 +146,13 @@ contains
         character(len=:), allocatable :: text
 
         text = unlimited_assignment_source()
-        text = replace_text(text, "        pure function evaluate(x) result(y)", &
+        text = replace_text(text, "    pure function evaluate(x) result(y)", &
             "        pure function make_child(x) result(child)"//nl// &
             "            real(8), intent(in) :: x"//nl// &
             "            type(child_t) :: child"//nl// &
             "            child%scale = 2.0d0*x"//nl// &
             "        end function make_child"//nl// &
-            "        pure function evaluate(x) result(y)")
+            "    pure function evaluate(x) result(y)")
         text = replace_text(text, "allocate(box%field%payload, source=child)", &
             "allocate(box%field%payload, source=make_child(x))")
         text = replace_text(text, "module unlimited_assignment_case", &

@@ -5,14 +5,14 @@ author = "krystophny"
 license = "MIT"
 
 [dependencies]
-fortfront = { git = "https://github.com/lazy-fortran/fortfront.git", rev = "327313caad1364f5c266e662efe0cb72d944df50" }
+fortfront = { git = "https://github.com/lazy-fortran/fortfront.git", rev = "7e2d9f3ce87046c14f3cd54e88213f23e2f93e5e" }
 fortgen = { git = "https://github.com/lazy-fortran/fortgen.git", rev = "dd6cbff3a59ba4b219ee4ffc7ce4ca16cb84f3a3" }
 
 [build]
 auto-examples = false
 
 [fortran]
-implicit-external = false
+implicit-external = true
 implicit-typing = false
 source-form = "free"
 

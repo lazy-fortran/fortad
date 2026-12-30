@@ -25,7 +25,7 @@ sweep or an adjoint identity \(\langle \bar y, J v \rangle = \langle J^T \bar y,
 
 ```mermaid
 flowchart LR
-    src[Fortran source] --> ff[fortfront typed AST]
+    src[Fortran source] --> ff[fortfront tree]
     ff --> lower[fortad_lower]
     lower --> ir[fortad_ir]
     ir --> fwd[fortad_forward]
@@ -41,9 +41,9 @@ flowchart LR
 | Module | Role |
 | --- | --- |
 | `fortad` | public API |
-| `fortad_lower`, `fortad_lower_*` | fortfront AST to fortad IR |
+| `fortad_lower`, `fortad_lower_*` | fortfront tree to fortad IR, with the refusals |
+| `fortad_child`, `fortad_wire`, `fortad_source`, `fortad_syntax` | front end in a child process |
 | `fortad_ir` | differentiation IR |
-| `fortad_boundaries`, `fortad_call_boundaries` | refusal checks |
 | `fortad_inline` | inlining of same-file callees |
 | `fortad_forward` | tangent (JVP) procedure |
 | `fortad_reverse`, `fortad_reverse_loop`, `fortad_affine` | adjoint (VJP) procedure, reduction and affine loops |
@@ -55,7 +55,7 @@ flowchart LR
 | `fortad_directive` | OpenMP and OpenACC loop directives |
 
 The [IR decision record](https://github.com/lazy-fortran/fortad/blob/main/design/ir.md)
-explains the separate IR below fortfront's AST.
+explains the separate IR behind fortfront's tree.
 
 ## Documentation
 

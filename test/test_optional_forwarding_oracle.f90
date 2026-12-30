@@ -8,6 +8,9 @@ program test_optional_forwarding_oracle
 
     character(len=1), parameter :: nl = achar(10)
     character(len=*), parameter :: source = &
+        "module primal_mod"//nl// &
+        "    implicit none"//nl// &
+        "contains"//nl// &
         "pure function evaluate_optional(x, coefficient) result(y)"//nl// &
         "    real(8), intent(in) :: x"//nl// &
         "    real(8), intent(in), optional :: coefficient"//nl// &
@@ -20,7 +23,8 @@ program test_optional_forwarding_oracle
         "    real(8), intent(in), optional :: coefficient"//nl// &
         "    real(8) :: y"//nl// &
         "    y = evaluate_optional(coefficient=coefficient, x=x)"//nl// &
-        "end function kernel"//nl
+        "end function kernel"//nl// &
+        "end module primal_mod"//nl
     type(fad_result_t) :: jvp, vjp, active_vjp
     integer :: unit, stat
     character(len=:), allocatable :: dir, driver
@@ -38,11 +42,7 @@ program test_optional_forwarding_oracle
     if (.not. active_vjp%ok) error stop "active optional VJP generation failed"
 
     open (newunit=unit, file=dir//"/primal.f90", status="replace", action="write")
-    write (unit, '(a)') "module primal_mod"
-    write (unit, '(a)') "    implicit none"
-    write (unit, '(a)') "contains"
     write (unit, '(a)') source
-    write (unit, '(a)') "end module primal_mod"
     close (unit)
 
     open (newunit=unit, file=dir//"/derivatives.f90", status="replace", action="write")

@@ -110,7 +110,7 @@ program test_polymorphic_scalar_receiver_oracle
 
     call expect_refusal(multi_target_source(), "multiple dispatch targets", &
         "multiple runtime targets")
-    call expect_refusal(alias_source(), "receiver alias", "alias")
+    call expect_refusal(alias_source(), "receiver alias", "ASSOCIATE")
     call expect_refusal(pointer_source(), "pointer receiver", "pointer")
     print *, "test_polymorphic_scalar_receiver_oracle: all cases passed"
 

@@ -138,9 +138,11 @@ contains
         text = array_source()
         text = replace_all(text, "        type(holder_t) :: holders(2)"//nl, &
             "        type(holder_t) :: holders(2)"//nl// &
-            "        integer :: selected"//nl// &
-            "        selected = 2"//nl)
-        text = replace_all(text, "holders(2)", "holders(selected)")
+            "        integer :: selected"//nl)
+        text = replace_all(text, "        concrete_child%scale = 2.0d0*x"//nl, &
+            "        selected = 2"//nl// &
+            "        concrete_child%scale = 2.0d0*x"//nl)
+        text = replace_all(text, "holders(2)%", "holders(selected)%")
     end function dynamic_array_source
 
     function replace_all(text, old, new) result(out)

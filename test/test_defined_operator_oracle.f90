@@ -62,6 +62,29 @@ program test_defined_operator_oracle
         "    end function top"//nl// &
         "end module defined_operator_conversion_case"//nl
 
+    character(len=*), parameter :: assignment_source = &
+        "module defined_assignment_case"//nl// &
+        "    implicit none"//nl// &
+        "    type :: box_t"//nl// &
+        "        real(8) :: value"//nl// &
+        "    end type box_t"//nl// &
+        "    interface assignment(=)"//nl// &
+        "        module procedure fill"//nl// &
+        "    end interface"//nl// &
+        "contains"//nl// &
+        "    pure subroutine fill(box, x)"//nl// &
+        "        type(box_t), intent(out) :: box"//nl// &
+        "        real(8), intent(in) :: x"//nl// &
+        "        box%value = 2.0d0*x"//nl// &
+        "    end subroutine fill"//nl// &
+        "    pure real(8) function top(x) result(y)"//nl// &
+        "        real(8), intent(in) :: x"//nl// &
+        "        type(box_t) :: box"//nl// &
+        "        box = x"//nl// &
+        "        y = box%value"//nl// &
+        "    end function top"//nl// &
+        "end module defined_assignment_case"//nl
+
     character(len=*), parameter :: global_source = &
         "module defined_operator_global_case"//nl// &
         "    implicit none"//nl// &
@@ -103,9 +126,12 @@ program test_defined_operator_oracle
         error stop "defined operator VJP was not inlined"
     end if
 
-    call expect_refusal(ambiguous_source, "ambiguous", "ambiguous")
-    call expect_refusal(conversion_source, "conversion", "conversion")
+    call expect_refusal(ambiguous_source, "ambiguous", &
+        "two procedures fit the same arguments")
+    call expect_refusal(conversion_source, "conversion", &
+        "the types do not fit together")
     call expect_refusal(global_source, "global", "global")
+    call expect_refusal(assignment_source, "assignment", "defined assignment")
 
     dir = "build/oracle_defined_operator"
     call execute_command_line("mkdir -p "//dir, exitstat=stat)

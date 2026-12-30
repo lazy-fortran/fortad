@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- The new FortFront reads and checks the source, in a child process. Invalid
+  Fortran is refused with its message and line.
+- Procedures with the prefix `pure` give `pure` derivatives, and `intent` of the
+  caller stays.
+- Generic names, defined operators and generic bindings are resolved by the
+  rules of the language. Equal names in two modules are kept apart.
 - `fortad op --target cuda` writes a pointwise operation as CUDA: value,
   JVP and VJP kernels from fortad's derivatives through fortgen's CUDA
   emitter, with entry points that take device pointers and a CUDA stream

@@ -118,7 +118,7 @@ program test_polymorphic_inherited_binding_oracle
 
     call expect_refusal(multi_dispatch_source(), "multiple dispatch", &
         "fixed concrete runtime path")
-    call expect_refusal(alias_source(), "receiver alias", "alias")
+    call expect_refusal(alias_source(), "receiver alias", "ASSOCIATE")
     call expect_refusal(pointer_source(), "pointer receiver", "pointer")
     print *, "test_polymorphic_inherited_binding_oracle: all cases passed"
 
@@ -177,11 +177,16 @@ contains
         character(len=:), allocatable :: text
         text = replace_text(source, "        select type (item => model)"//nl// &
             "        type is (leaf_t)"//nl// &
-            "            y = item%value(x) + item%bias", &
+            "            y = item%value(x) + item%bias"//nl// &
+            "        class default"//nl// &
+            "            y = x"//nl// &
+            "        end select", &
             "        associate (alias => model)"//nl// &
             "            select type (item => alias)"//nl// &
             "            type is (leaf_t)"//nl// &
             "                y = item%value(x) + item%bias"//nl// &
+            "            class default"//nl// &
+            "                y = x"//nl// &
             "            end select"//nl// &
             "        end associate")
     end function alias_source

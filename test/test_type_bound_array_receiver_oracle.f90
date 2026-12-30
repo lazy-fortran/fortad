@@ -173,7 +173,8 @@ program test_type_bound_array_receiver_oracle
 
     call expect_refusal(dynamic_source(), "dynamic receiver indices", &
         "dynamic receiver indices")
-    call expect_refusal(section_source(), "array sections", "array sections")
+    call expect_refusal(section_source(), "array sections", &
+        "argument has the wrong rank")
     alloc_jvp = fad_jvp(allocatable_source(), independent_paths, from="top", &
         name="alloc_top_jvp")
     alloc_vjp = fad_vjp(allocatable_source(), independent_paths, dependent="y", &
@@ -228,6 +229,7 @@ contains
         character(len=:), allocatable :: text
         text = replace_top(source, "models(2)%value(x)", "models(i)%value(x)", &
             "        integer, intent(in) :: i"//nl)
+        text = replace_top(text, "top(models, x)", "top(models, x, i)", "")
     end function dynamic_source
 
     function section_source() result(text)

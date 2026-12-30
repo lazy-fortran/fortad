@@ -66,7 +66,8 @@ program test_generic_call_oracle
     refused = fad_jvp(ambiguous_source, ["x"], from="top", name="top_jvp")
     if (refused%ok) error stop "ambiguous generic call was accepted"
     if (.not. allocated(refused%message)) error stop "ambiguous refusal was unnamed"
-    if (index(refused%message, "ambiguous generic call") == 0) then
+    if (index(refused%message, &
+        "two procedures fit the same arguments") == 0) then
         error stop "ambiguous refusal lost its reason"
     end if
     if (allocated(refused%code)) error stop "ambiguous call produced derivative output"
@@ -74,7 +75,8 @@ program test_generic_call_oracle
         name="top_vjp")
     if (refused%ok) error stop "ambiguous generic VJP was accepted"
     if (.not. allocated(refused%message)) error stop "ambiguous VJP refusal was unnamed"
-    if (index(refused%message, "ambiguous generic call") == 0) then
+    if (index(refused%message, &
+        "two procedures fit the same arguments") == 0) then
         error stop "ambiguous VJP refusal lost its reason"
     end if
     if (allocated(refused%code)) error stop "ambiguous VJP produced derivative output"

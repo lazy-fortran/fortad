@@ -90,8 +90,8 @@ for broader array paths is unchanged; this slice does not imply reverse
 support for them.
 
 An active component of a polymorphic allocatable outside that fixed-source
-shape remains a named forward and reverse refusal. FortFront's `query_storage` facts (`is_polymorphic`,
-`is_unlimited_polymorphic`, and allocation classification) are copied into the
+shape remains a named forward and reverse refusal. FortFront's facts about the type and the storage of
+a name are copied into the
 FortAD declaration IR. After activity analysis, FortAD refuses only an active
 polymorphic allocatable and reports its declared `class(T)` or `class(*)` form
 and source line. This is semantic metadata, not a source-text search.

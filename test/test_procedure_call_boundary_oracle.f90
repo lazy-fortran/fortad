@@ -52,8 +52,10 @@ program test_procedure_call_boundary_oracle
     call expect_refusal(allocatable_source(), "allocatable", "allocatable")
     call expect_refusal(global_source(), "global", "global mutable")
     call expect_refusal(callback_source(), "callback", "callback")
-    call expect_refusal(mismatch_source(), "mismatch", "match exactly")
-    call expect_refusal(ambiguous_source(), "ambiguous", "ambiguous generic call")
+    call expect_refusal(mismatch_source(), "mismatch", &
+        "argument has the wrong type")
+    call expect_refusal(ambiguous_source(), "ambiguous", &
+        "two procedures fit the same arguments")
 
     print *, "test_procedure_call_boundary_oracle: all cases passed"
 
@@ -145,7 +147,7 @@ contains
             "        value = value + 1.0d0"//nl// &
             "    end subroutine update"//nl// &
             "    subroutine kernel(x, y)"//nl// &
-            "        real(8), target, intent(inout) :: x"//nl// &
+            "        real(8), pointer, intent(inout) :: x"//nl// &
             "        real(8), intent(out) :: y"//nl// &
             "        call update(x)"//nl//"        y = x"//nl// &
             "    end subroutine kernel"//nl//"end module call_refusal_case"//nl

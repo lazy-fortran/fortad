@@ -136,9 +136,10 @@ program test_polymorphic_array_receiver_oracle
 
     call expect_refusal(dynamic_source(), "dynamic indices", &
         "dynamic receiver indices")
-    call expect_refusal(section_source(), "sections", "array sections")
+    call expect_refusal(section_source(), "sections", &
+        "argument has the wrong rank")
     call expect_refusal(pointer_source(), "pointers", "pointer")
-    call expect_refusal(alias_source(), "aliases", "alias")
+    call expect_refusal(alias_source(), "aliases", "ASSOCIATE")
     call expect_refusal(ownership_source(), "ownership", "ownership-changing")
     call expect_refusal(unresolved_source(), "runtime dispatch", &
         "fixed concrete runtime path")
@@ -202,8 +203,8 @@ contains
 
     function dynamic_source() result(text)
         character(len=:), allocatable :: text
-        text = replace_text(source, "y = a(2)%value(x)", "integer :: i"//nl// &
-            "        y = a(i)%value(x)")
+        text = replace_text(source, "y = a(2)%value(x)", "y = a(i)%value(x)")
+        text = replace_text(text, "top(a, x)", "top(a, x, i)")
         text = replace_text(text, "        class(base_t), intent(in) :: a(:)"//nl, &
             "        class(base_t), intent(in) :: a(:)"//nl// &
             "        integer, intent(in) :: i"//nl)

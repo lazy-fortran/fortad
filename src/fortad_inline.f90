@@ -630,31 +630,20 @@ contains
         type(binding_t), intent(in) :: binds(:)
         integer, intent(in) :: n_binds
         type(fad_decl_t) :: d
-        integer :: i, k, ignored, actual_index
+        integer :: i, k, ignored
 
         do i = 1, callee%n_decls
             do k = 1, n_binds
                 if (.not. same_name(binds(k)%name, callee%decls(i)%name)) cycle
                 if (binds(k)%expr /= 0) exit
                 if (index(trim(binds(k)%renamed), "%") > 0) exit
+                ! An actual keeps the declaration that the caller gave it.
+                if (target%decl_index(binds(k)%renamed) > 0) exit
                 d = callee%decls(i)
                 d%name = binds(k)%renamed
                 d%intent = FAD_INTENT_NONE
                 d%is_result = .false.
-                actual_index = target%decl_index(binds(k)%renamed)
-                if (actual_index > 0) then
-                    ! The actual belongs to the caller. Preserve interface
-                    ! properties such as VALUE when the callee dummy is
-                    ! copied over that declaration during inlining.
-                    d%type_name = target%decls(actual_index)%type_name
-                    d%is_value = target%decls(actual_index)%is_value
-                    d%is_optional = target%decls(actual_index)%is_optional
-                    d%is_polymorphic = target%decls(actual_index)%is_polymorphic
-                    d%is_unlimited_polymorphic = &
-                        target%decls(actual_index)%is_unlimited_polymorphic
-                else
-                    d%is_optional = .false.
-                end if
+                d%is_optional = .false.
                 ignored = target%add_decl(d)
                 exit
             end do
