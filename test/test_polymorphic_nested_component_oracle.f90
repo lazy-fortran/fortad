@@ -133,7 +133,7 @@ program test_polymorphic_nested_component_oracle
         "associate (alias => box%payload)"//nl// &
         "        select type (item => alias)"), &
         "        end select", "        end select"//nl// &
-        "        end associate"), "alias", "alias")
+        "        end associate"), "alias", "ASSOCIATE")
     call expect_refusal(multi_dispatch_source(), "unresolved dispatch", &
         "unresolved dispatch")
     call expect_lifetime_refusal()
@@ -259,6 +259,7 @@ contains
         character(len=:), allocatable :: text
         text = replace_text(source, "type(holder_t), intent(in) :: box", &
             "type(holder_t), intent(inout) :: box")
+        text = replace_text(text, "pure function top(", "function top(")
         text = replace_text(text, "        select type (item => box%payload)", &
             "        type(child_t) :: seed"//nl// &
             "        seed = child_t(2.0d0*x, 0.5d0)"//nl// &
@@ -277,9 +278,10 @@ contains
         text = replace_text(text, "pure function top(box, x) result(y)", &
             "pure function top(box, x, k) result(y)")
         text = replace_text(text, "        real(8), intent(in) :: x"//nl// &
-            "        real(8) :: y", "        real(8), intent(in) :: x"//nl// &
+            "        real(8) :: y"//nl//"        select type", &
+            "        real(8), intent(in) :: x"//nl// &
             "        integer, intent(in) :: k"//nl// &
-            "        real(8) :: y")
+            "        real(8) :: y"//nl//"        select type")
         text = replace_text(text, "select type (item => box%payload)", &
             "select type (item => box%payload(k:2))")
         text = replace_text(text, "y = item%scale*x + item%bias", &

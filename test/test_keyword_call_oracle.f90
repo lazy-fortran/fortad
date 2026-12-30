@@ -7,6 +7,9 @@ program test_keyword_call_oracle
 
     character(len=1), parameter :: nl = achar(10)
     character(len=*), parameter :: source = &
+        "module primal_mod"//nl// &
+        "    implicit none"//nl// &
+        "contains"//nl// &
         "pure function evaluate_optional(x, coefficient) result(y)"//nl// &
         "    real(8), intent(in) :: x"//nl// &
         "    real(8), intent(in), optional :: coefficient"//nl// &
@@ -19,7 +22,8 @@ program test_keyword_call_oracle
         "    real(8) :: y"//nl// &
         "    y = evaluate_optional(coefficient=4.0d0, x=x)"//nl// &
         "    y = y + evaluate_optional(x=x)"//nl// &
-        "end function kernel"//nl
+        "end function kernel"//nl// &
+        "end module primal_mod"//nl
     type(fad_result_t) :: jvp, vjp
     integer :: failures, unit, stat
     character(len=:), allocatable :: dir, driver
@@ -43,11 +47,7 @@ program test_keyword_call_oracle
 
     open (newunit=unit, file=dir//"/primal.f90", status="replace", &
         action="write")
-    write (unit, '(a)') "module primal_mod"
-    write (unit, '(a)') "    implicit none"
-    write (unit, '(a)') "contains"
     write (unit, '(a)') source
-    write (unit, '(a)') "end module primal_mod"
     close (unit)
 
     open (newunit=unit, file=dir//"/derivatives.f90", status="replace", &

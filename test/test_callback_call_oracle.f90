@@ -124,8 +124,7 @@ program test_callback_call_oracle
         error stop "callback behavioral oracle failed"
     end if
 
-    call expect_refusal(refusal_source("reassigned"), &
-        "reassignment", "target flow is unresolved")
+    call expect_last_target()
     call expect_refusal(refusal_source("branched"), &
         "branch", "target flow is unresolved")
     call expect_refusal(refusal_source("null"), "NULL()", "NULL()")
@@ -169,6 +168,10 @@ contains
             "        real(8), intent(in) :: x"//nl// &
             "        y = 2.0d0*x"//nl// &
             "    end function scale"//nl// &
+            "    real(8) function shift(x) result(y)"//nl// &
+            "        real(8), intent(in) :: x"//nl// &
+            "        y = x + 1.0d0"//nl// &
+            "    end function shift"//nl// &
             "    real(8) function kernel(x) result(y)"//nl// &
             "        real(8), intent(in) :: x"//nl// &
             "        procedure(scale), pointer :: callback"//nl
@@ -176,8 +179,7 @@ contains
         case ("reassigned")
             text = text// &
                 "        callback => scale"//nl// &
-                "        callback => scale"//nl// &
-                "        callback => scale"//nl
+                "        callback => shift"//nl
         case ("branched")
             text = text// &
                 "        logical :: flag"//nl// &
@@ -194,6 +196,19 @@ contains
             "    end function kernel"//nl// &
             "end module callback_refusal_case"//nl
     end function refusal_source
+
+    subroutine expect_last_target()
+        !! x + 1 is assigned behind 2*x.
+        type(fad_result_t) :: result
+
+        result = fad_jvp(refusal_source("reassigned"), ["x"], from="kernel", &
+            name="kernel_jvp")
+        if (.not. result%ok) error stop "second callback assignment was refused"
+        if (index(result%code, "y_d = x_d"//nl) == 0) then
+            print *, result%code
+            error stop "the callback is not the one assigned last"
+        end if
+    end subroutine expect_last_target
 
     subroutine expect_refusal(text, label, reason)
         character(len=*), intent(in) :: text, label, reason

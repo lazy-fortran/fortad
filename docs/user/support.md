@@ -68,7 +68,8 @@ dependent is the sole real `intent(out)` argument.
 - active assumed-size dummies such as `x(*)` or `x(0:*)`
 - whole derived objects as active variables, and polymorphic ownership
   outside one fixed concrete path
-- generic resolution by type, kind or rank, and user-defined operators
+- invalid Fortran, with the message and line of the front end, and defined
+  assignment
 - active I/O, and opaque calls without a rule
 - in reverse mode: a call inside a loop whose rule gives an argument count
   instead of intents, a loop inside a branch inside a loop, a loop in another

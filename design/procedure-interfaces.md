@@ -56,14 +56,12 @@ optionals remain outside this slice. The independent
 [`test_active_optional_reverse_oracle.f90`](../test/test_active_optional_reverse_oracle.f90)
 checks compiled JVP/VJP values, central differences, and the adjoint identity.
 A bounded procedure-pointer callback is supported when a direct same-scope call
-has one preceding unconditional direct assignment to a same-file internal or
-external procedure. A second bounded form permits exactly two such assignments
-to same-arena scalar `REAL(8)` functions with one `REAL(8), INTENT(IN)`
-argument; the second assignment is the active target. FortFront resolves the
+has preceding unconditional direct assignments to same-file internal or
+external procedures. The last one is the active target. FortFront resolves the
 target facts, FortAD checks the function kind and argument shape, then lowers
 the call as the concrete procedure so the existing inlining and derivative
 paths apply. The pointer declaration and passive assignments do not enter
-generated AD code. A third or indirect mutation, branch/loop-dependent flow,
+generated AD code. An indirect mutation, branch/loop-dependent flow,
 `NULL()`/`NULLIFY`, generic or unresolved targets, and module-owned mutable
 callback state remain named refusals. See
 [`test_callback_call_oracle.f90`](../test/test_callback_call_oracle.f90) for
@@ -123,6 +121,6 @@ elemental pure subroutine scale_jvp(x, x_d, z, z_d)
 
 [`test_elemental_interface_oracle.f90`](../test/test_elemental_interface_oracle.f90)
 compiles the primal and both derivatives, checks a scalar central difference,
-and calls the generated routines on rank-one arrays. Generic resolution by
-type, kind, or rank and user-defined operators remain open. These paths must
-resolve the selected implementation before derivative generation.
+and calls the generated routines on rank-one arrays. FortFront
+resolves generic names and user-defined operators, and FortAD differentiates the
+chosen procedure.

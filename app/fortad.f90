@@ -19,7 +19,7 @@ program fortad_cli
     use fortad_reverse_loop, only: is_passive_type
     use fortad_op, only: fad_op
     use fortad_op_cuda, only: fad_op_cuda
-    use frontend_core, only: is_fixed_form_file, normalize_fixed_form_source_text
+    use fortad_source, only: has_fixed_form, to_free_form
     implicit none
 
     character(len=:), allocatable :: input_path, output_path, indep_list, dep_name
@@ -66,8 +66,8 @@ program fortad_cli
         write (error_unit_or_output(), '(a)') "fortad: cannot read "//input_path
         error stop 2
     end if
-    if (is_fixed_form_file(input_path)) then
-        call normalize_fixed_form_source_text(source)
+    if (has_fixed_form(input_path)) then
+        source = to_free_form(source)
     end if
 
     if (all_products) then

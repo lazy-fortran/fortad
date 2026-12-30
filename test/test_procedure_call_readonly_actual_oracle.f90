@@ -46,7 +46,8 @@ program test_procedure_call_readonly_actual_oracle
     call expect_refusal(global_source(), "global", "global mutable")
     call expect_refusal(pointer_source(), "pointer", "alias")
     call expect_refusal(allocatable_source(), "allocatable", "allocatable")
-    call expect_refusal(ambiguous_source(), "ambiguous", "ambiguous generic call")
+    call expect_refusal(ambiguous_source(), "ambiguous", &
+        "two procedures fit the same arguments")
 
     print *, "test_procedure_call_readonly_actual_oracle: all cases passed"
 

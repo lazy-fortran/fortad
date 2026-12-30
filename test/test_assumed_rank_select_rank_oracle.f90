@@ -56,9 +56,9 @@ program test_assumed_rank_select_rank_oracle
     call require_refusal(refused, "exactly one explicit RANK (1) arm", &
         "multiple arms")
     refused = fad_jvp(unresolved_source(), [character(len=6) :: "values"])
-    call require_refusal(refused, "SELECT RANK", "unresolved selector")
+    call require_refusal(refused, "the rank is known", "unresolved selector")
     refused = fad_jvp(alias_source(), [character(len=6) :: "values"])
-    call require_refusal(refused, "FortFront did not expose", &
+    call require_refusal(refused, "the rank is not known", &
         "selector-associate syntax")
     refused = fad_jvp(global_source(), [character(len=6) :: "values"])
     call require_refusal(refused, "global mutable", "global mutable state")
@@ -101,6 +101,8 @@ contains
         character(len=:), allocatable :: text
         text = positive_source()
         text = replace(text, "    rank (1)", "    rank (2)")
+        text = replace(text, "values(1)*values(1) + 2.0d0*values(1)", &
+            "values(1, 1)*values(1, 1)")
     end function rank_two_source
 
     function pointer_source() result(text)

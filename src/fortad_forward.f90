@@ -857,13 +857,11 @@ contains
         integer :: i, target_di, source_di
 
         type_name = ""
+        ! An array of owners keeps its CLASS: SELECT TYPE takes one element of it.
+        if (primal%decls(owner_di)%is_array) return
         do i = 1, primal%n_stmts
             if (primal%stmts(i)%kind /= FAD_ALLOCATE) cycle
             if (.not. allocated(primal%stmts(i)%allocation_args)) cycle
-            if (primal%exprs(primal%stmts(i)%allocation_args(1))%kind /= FAD_VAR) then
-                type_name = ""
-                return
-            end if
             target_di = primal%decl_index_of( &
                 primal%exprs(primal%stmts(i)%allocation_args(1))%text)
             if (target_di /= owner_di) cycle

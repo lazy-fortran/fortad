@@ -10,6 +10,9 @@ command line is a thin layer over it and emits the same code.
 fortad = { git = "https://github.com/lazy-fortran/fortad.git" }
 ```
 
+The library reads each source in a forked child process, so it needs Linux or
+macOS. The external names `get_byte` and `put_error_byte` belong to it.
+
 ## Example
 
 This program writes the tangent, adjoint and Hessian-vector routines of the

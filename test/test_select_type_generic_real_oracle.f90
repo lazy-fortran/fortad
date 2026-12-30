@@ -53,8 +53,9 @@ program test_select_type_generic_real_oracle
     call execute_command_line("./"//dir//"/run", exitstat=stat)
     if (stat /= 0) error stop "generic numerical oracle failed"
 
-    call expect_refusal(nonreal_source(), "non-REAL generic", "scalar REAL(8)")
-    call expect_refusal(alias_source(), "alias", "alias")
+    call expect_refusal(nonreal_source(), "non-REAL generic", &
+        "no procedure of this name fits")
+    call expect_refusal(alias_source(), "alias", "ASSOCIATE")
     call expect_refusal(pointer_source(), "pointer", "pointer")
     call expect_refusal(dynamic_source(), "dynamic", "dispatch targets")
     call expect_refusal(global_source(), "global", "active global mutable state")

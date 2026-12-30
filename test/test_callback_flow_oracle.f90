@@ -65,8 +65,10 @@ program test_callback_flow_oracle
     call expect_refusal(source_for("null"), "null", "NULL()")
     call expect_refusal(source_for("nullify"), "nullify", "NULLIFY")
     call expect_refusal(source_for("inside_call"), "inside-call", "arm")
-    call expect_refusal(source_for("generic"), "generic", "generic")
-    call expect_refusal(source_for("incompatible"), "incompatible", "scalar REAL(8)")
+    call expect_refusal(source_for("generic"), "generic", &
+        "two procedures fit the same arguments")
+    call expect_refusal(source_for("incompatible"), "incompatible", &
+        "a procedure with other arguments or another result is expected")
     call expect_refusal(source_for("alias"), "alias", "unresolved")
     call expect_global_refusal()
 

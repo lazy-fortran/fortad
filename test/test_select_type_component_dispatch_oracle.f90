@@ -79,15 +79,17 @@ program test_select_type_component_dispatch_oracle
         error stop "component dispatch numerical oracle failed"
     end if
 
-    call expect_refusal(generic_source(), "generic component", "generic")
+    call expect_generic_component()
     call expect_refusal(pointer_source(), "pointer component", "pointer")
     call expect_refusal(allocatable_source(), "allocatable component", &
         "ownership")
     call expect_refusal(array_source(), "array component", "array")
-    call expect_refusal(alias_source(), "selector alias", "alias")
+    call expect_refusal(alias_source(), "selector alias", "ASSOCIATE")
     call expect_refusal(nested_source(), "nested call", "single direct")
-    call expect_refusal(missing_source(), "unresolved binding", "unresolved")
-    call expect_refusal(global_source(), "global mutable state", "global selector")
+    call expect_refusal(missing_source(), "unresolved binding", &
+        "no component of this type")
+    call expect_refusal(global_source(), "global selector", &
+        "global mutable state")
     print *, "test_select_type_component_dispatch_oracle: all cases passed"
 
 contains
@@ -152,6 +154,21 @@ contains
         call require_refusal(result, label//" VJP", needle)
     end subroutine expect_refusal
 
+    subroutine expect_generic_component()
+        !! One specific fits, so the generic name is as good as its own name.
+        type(fad_result_t) :: result
+
+        result = fad_jvp(generic_source(), independent, from="top")
+        call require_ok(result, "generic component JVP")
+        if (index(result%code, "output_d = 3.0d0 * amount_d") == 0) then
+            print *, "FAIL generic component tangent: ", result%code
+            error stop 1
+        end if
+        result = fad_vjp(generic_source(), independent, dependent="output", &
+            from="top")
+        call require_ok(result, "generic component VJP")
+    end subroutine expect_generic_component
+
     subroutine require_refusal(result, label, needle)
         type(fad_result_t), intent(in) :: result
         character(len=*), intent(in) :: label, needle
@@ -188,14 +205,23 @@ contains
             "        type(component_leaf_t) :: leaf"//nl, &
             "        type(component_leaf_t) :: leaf"//nl// &
             "        type(generic_t) :: generic"//nl)
+        text = replace_text(text, "    pure subroutine top(", &
+            "    pure subroutine choose_real(self, amount, output)"//nl// &
+            "        class(generic_t), intent(in) :: self"//nl// &
+            "        real(8), intent(in) :: amount"//nl// &
+            "        real(8), intent(out) :: output"//nl// &
+            "        output = 3.0d0*amount"//nl// &
+            "    end subroutine choose_real"//nl// &
+            "    pure subroutine top(")
         text = replace_text(text, "    type, abstract :: dispatch_base_t"//nl, &
             "    type :: generic_t"//nl// &
             "    contains"//nl// &
+            "        procedure :: choose_real"//nl// &
             "        generic :: choose => choose_real"//nl// &
             "    end type generic_t"//nl// &
             "    type, abstract :: dispatch_base_t"//nl)
         text = replace_text(text, "call typed%leaf%run(amount, output)", &
-            "call typed%generic%choose(amount)")
+            "call typed%generic%choose(amount, output)")
     end function generic_source
 
     function pointer_source() result(text)
