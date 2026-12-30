@@ -2,7 +2,7 @@
 set -eu
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-fortad_bin=${FORTAD_BIN:-"$root/build/fo/app/fortad"}
+fortad_bin=${FORTAD_BIN:-"$root/build/fo/bin/fortad"}
 flang=${FLANG:-flang-new}
 
 test -x "$fortad_bin" || {

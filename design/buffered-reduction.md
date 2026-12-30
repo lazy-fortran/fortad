@@ -26,7 +26,7 @@ the independent closed form for
 Run it with:
 
 ```text
-fo exec test_buffered_reduction_oracle
+fo run test_buffered_reduction_oracle
 ```
 
 ## Reproducible performance gate
