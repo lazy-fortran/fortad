@@ -133,7 +133,7 @@ program test_active_allocatable_component_oracle
     write (unit, '(a)') driver
     close (unit)
 
-    call execute_command_line("gfortran -std=f2018 -O2 -o "//dir//"/run "// &
+    call execute_command_line("gfortran -J"//dir//" -std=f2018 -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/derivatives.f90 "//dir//"/driver.f90 > "// &
         dir//"/build.log 2>&1", exitstat=stat)
     if (stat /= 0) then

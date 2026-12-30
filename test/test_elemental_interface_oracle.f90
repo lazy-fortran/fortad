@@ -109,7 +109,7 @@ program test_elemental_interface_oracle
     write (unit, '(a)') driver
     close (unit)
 
-    call execute_command_line("gfortran -std=f2018 -O2 -o "//dir//"/run "// &
+    call execute_command_line("gfortran -J"//dir//" -std=f2018 -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/jvp.f90 "//dir//"/vjp.f90 "// &
         dir//"/driver.f90 > "//dir//"/build.log 2>&1", exitstat=stat)
     if (stat /= 0) then

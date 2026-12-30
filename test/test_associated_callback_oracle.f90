@@ -40,7 +40,7 @@ program test_associated_callback_oracle
     call write_file(dir//"/derivatives.f90", derivative)
     driver = positive_driver()
     call write_file(dir//"/driver.f90", driver)
-    call execute_command_line("gfortran -std=f2018 -pedantic-errors "// &
+    call execute_command_line("gfortran -J"//dir//" -std=f2018 -pedantic-errors "// &
         "-Wall -Wextra -fimplicit-none -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/derivatives.f90 "// &
         dir//"/driver.f90 > "//dir//"/build.log 2>&1", exitstat=stat)

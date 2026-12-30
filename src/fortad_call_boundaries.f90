@@ -109,10 +109,10 @@ contains
         name = ""
         if (.not. arena%has_node_at(node_index)) return
         select type (node => arena%entries(node_index)%node)
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             if (node%base_expr_index /= 0) return
             if (allocated(node%name)) name = node%name
-            type is (subroutine_call_node)
+        type is (subroutine_call_node)
             if (allocated(node%name)) name = node%name
         class default
             return

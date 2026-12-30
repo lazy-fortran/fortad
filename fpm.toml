@@ -6,7 +6,7 @@ license = "MIT"
 
 [dependencies]
 fortfront = { git = "https://github.com/lazy-fortran/fortfront.git", rev = "327313caad1364f5c266e662efe0cb72d944df50" }
-fortgen = { git = "https://github.com/lazy-fortran/fortgen.git", rev = "6b8cf354cbf5d29c3c32374e123b64a3a7148f5e" }
+fortgen = { git = "https://github.com/lazy-fortran/fortgen.git", rev = "dd6cbff3a59ba4b219ee4ffc7ce4ca16cb84f3a3" }
 
 [build]
 auto-examples = false
@@ -34,7 +34,7 @@ kind = "file"
 role = "test-fixture"
 
 [dev-dependencies]
-fortplot = { git = "https://github.com/lazy-fortran/fortplot.git", rev = "55912effe13bb09374dfd606b49c41dbe7f7c3cf" }
+fortplot = { git = "https://github.com/lazy-fortran/fortplot.git", rev = "f99f3690b54765a74afa3c715d886ffe7534f0b8" }
 
 # Builds the listings and figures of the user guide; `fo doc` runs it.
 [[example]]

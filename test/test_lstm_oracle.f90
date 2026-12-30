@@ -45,7 +45,7 @@ program test_lstm_oracle
     close (unit)
 
     call execute_command_line( &
-        "gfortran -std=f2018 -O2 -o "//dir//"/run "// &
+        "gfortran -J"//dir//" -std=f2018 -O2 -o "//dir//"/run "// &
         dir//"/generated.f90 "//dir//"/driver.f90 > "// &
         dir//"/build.log 2>&1", exitstat=stat)
     if (stat /= 0) then

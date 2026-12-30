@@ -32,7 +32,7 @@ program test_optional_passed_callback_oracle
         vjp%code//"end module derivative_mod"//nl)
     driver = positive_driver()
     call write_file(dir//"/driver.f90", driver)
-    call execute_command_line("gfortran -std=f2018 -pedantic-errors -Wall "// &
+    call execute_command_line("gfortran -J"//dir//" -std=f2018 -pedantic-errors -Wall "// &
         "-Wextra -fimplicit-none -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/derivatives.f90 "// &
         dir//"/driver.f90 > "//dir//"/build.log 2>&1", exitstat=stat)
@@ -286,7 +286,7 @@ contains
             "end module omitted_derivative_mod"//nl)
         omitted_driver = omitted_positive_driver()
         call write_file(omitted_dir//"/driver.f90", omitted_driver)
-        call execute_command_line("gfortran -std=f2018 -pedantic-errors -Wall "// &
+        call execute_command_line("gfortran -J"//omitted_dir//" -std=f2018 -pedantic-errors -Wall "// &
             "-Wextra -fimplicit-none -O2 -o "//omitted_dir//"/run "// &
             omitted_dir//"/primal.f90 "//omitted_dir//"/derivatives.f90 "// &
             omitted_dir//"/driver.f90 > "//omitted_dir//"/build.log 2>&1", &

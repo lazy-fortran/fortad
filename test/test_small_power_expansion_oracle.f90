@@ -58,7 +58,7 @@ program test_small_power_expansion_oracle
     write (unit, '(a)') driver
     close (unit)
 
-    call execute_command_line("gfortran -O2 -o "//dir//"/run "// &
+    call execute_command_line("gfortran -J"//dir//" -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/tangent.f90 "//dir// &
         "/driver.f90 > "//dir//"/build.log 2>&1", exitstat=stat)
     if (stat /= 0) error stop "small-power generated code did not compile"

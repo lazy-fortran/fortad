@@ -155,7 +155,7 @@ program test_type_bound_array_receiver_oracle
     write (unit, '(a)') driver
     close (unit)
 
-    call execute_command_line("gfortran -std=f2018 -O2 -o "//dir//"/run "// &
+    call execute_command_line("gfortran -J"//dir//" -std=f2018 -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/derivatives.f90 "//dir//"/driver.f90 > "// &
         dir//"/build.log 2>&1", exitstat=stat)
     if (stat /= 0) then
@@ -305,7 +305,7 @@ contains
             status="replace", action="write")
         write (alloc_unit, '(a)') alloc_driver
         close (alloc_unit)
-        call execute_command_line("gfortran -std=f2018 -O2 -o "//alloc_dir// &
+        call execute_command_line("gfortran -J"//alloc_dir//" -std=f2018 -O2 -o "//alloc_dir// &
             "/run "//alloc_dir//"/primal.f90 "//alloc_dir// &
             "/derivatives.f90 "//alloc_dir//"/driver.f90 > "//alloc_dir// &
             "/build.log 2>&1", exitstat=alloc_stat)

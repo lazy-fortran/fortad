@@ -92,7 +92,7 @@ contains
                 if (body_indices(i) <= arena%size) then
                     if (arena%has_node_at(body_indices(i))) then
                         select type (return_stmt => arena%entries(body_indices(i))%node)
-                            type is (return_node)
+                        type is (return_node)
                             if (return_stmt%has_selector) then
                                 status%ok = .false.
                                 status%message = "unsupported alternate RETURN at line "// &
@@ -174,27 +174,27 @@ contains
             return
         end if
         select type (n => arena%entries(idx)%node)
-            type is (comment_node)
+        type is (comment_node)
             return
 
-            type is (directive_node)
+        type is (directive_node)
             call lower_directive(n%text, n%line, proc, status)
 
-            type is (implicit_statement_node)
+        type is (implicit_statement_node)
             ! FortFront has applied the typing rules to every declaration, and
             ! generated procedures state their own `implicit none`.
             return
 
-            type is (import_statement_node)
+        type is (import_statement_node)
             ! IMPORT is specification-only metadata for an interface body.
             ! Its names are already resolved by FortFront and it has no
             ! executable counterpart in the generated derivative procedure.
             return
 
-            type is (use_statement_node)
+        type is (use_statement_node)
             call add_use(proc, n)
 
-            type is (declaration_node)
+        type is (declaration_node)
             if (n%is_pointer .or. n%is_target) then
                 if (n%is_pointer) then
                     if (is_procedure_pointer_type(n)) then
@@ -229,17 +229,17 @@ contains
                 ignored = proc%add_decl(d)
             end if
 
-            type is (allocate_statement_node)
+        type is (allocate_statement_node)
             call lower_allocate_statement(arena, n, proc, s, status)
             if (.not. status%ok) return
             ignored = proc%add_stmt(s)
 
-            type is (deallocate_statement_node)
+        type is (deallocate_statement_node)
             call lower_deallocate_statement(arena, n, proc, s, status)
             if (.not. status%ok) return
             ignored = proc%add_stmt(s)
 
-            type is (assignment_node)
+        type is (assignment_node)
             if (callback_has_preceding_if(arena, n%value_index)) then
                 callback_flow = query_procedure_callback_flow(arena, &
                     n%value_index)
@@ -278,7 +278,7 @@ contains
             if (.not. status%ok) return
             ignored = proc%add_stmt(s)
 
-            type is (if_node)
+        type is (if_node)
             pointer_state = query_procedure_pointer_state(arena, &
                 n%condition_index)
             if (.not. pointer_state%found) then
@@ -361,7 +361,7 @@ contains
                 end block
             end do
 
-            type is (subroutine_call_node)
+        type is (subroutine_call_node)
             s%line = n%line
             if (callback_has_preceding_if(arena, idx)) then
                 callback_flow = query_procedure_callback_flow(arena, idx)
@@ -426,7 +426,7 @@ contains
             end if
             if (s%kind > 0) ignored = proc%add_stmt(s)
 
-            type is (pointer_assignment_node)
+        type is (pointer_assignment_node)
             callback_target = query_procedure_target(arena, idx)
             if (callback_target%found) then
                 if (callback_target%is_resolved) return
@@ -451,7 +451,7 @@ contains
                 itoa(n%line)//": storage identity is not tracked"
             return
 
-            type is (do_loop_node)
+        type is (do_loop_node)
             s%kind = FAD_DO
             s%target = n%var_name
             s%lo = lower_expr(arena, n%start_expr_index, proc, status)
@@ -940,7 +940,7 @@ contains
             return
         end if
         select type (branch => arena%entries(flow%if_node_index)%node)
-            type is (if_node)
+        type is (if_node)
             if (.not. callback_flow_shape_is_supported(arena, branch, flow, &
                 status)) return
         class default
@@ -989,7 +989,7 @@ contains
             return
         end if
         select type (call => arena%entries(node%value_index)%node)
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             if (call%base_expr_index /= 0) then
                 status%ok = .false.
                 status%message = "unsupported branch-merged procedure-pointer callback at line "// &
@@ -1028,7 +1028,7 @@ contains
 
         if (.not. arena%has_node_at(index)) return
         select type (candidate => arena%entries(index)%node)
-            type is (if_node)
+        type is (if_node)
             node = candidate
         class default
         end select
@@ -1044,7 +1044,7 @@ contains
         type(lower_status_t), intent(inout) :: status
 
         select type (call => arena%entries(value_index)%node)
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             call lower_call_arguments(arena, call%arg_indices, proc, args, &
                 names, status)
         class default
@@ -1163,7 +1163,7 @@ contains
 
         status%ok = .true.
         select type (candidate => arena%entries(idx)%node)
-            type is (associate_node)
+        type is (associate_node)
             node = candidate
         class default
             status%ok = .false.
@@ -1288,7 +1288,7 @@ contains
             return
         end if
         select type (selector => arena%entries(selector_idx)%node)
-            type is (identifier_node)
+        type is (identifier_node)
         class default
             call refuse_associate(associate_line, &
                 "only a direct local or dummy identifier selector is supported", status)
@@ -1464,7 +1464,7 @@ contains
                 return
             end select
             select type (name => arena%entries(type_index)%node)
-                type is (identifier_node)
+            type is (identifier_node)
                 s%target = name%name
             class default
                 status%ok = .false.
@@ -1568,7 +1568,7 @@ contains
             return
         end if
         select type (selector => arena%entries(arm%selector_node_index)%node)
-            type is (identifier_node)
+        type is (identifier_node)
         class default
             call refuse_select_rank(idx, arena, &
                 "selector aliases and expressions are not differentiated", &
@@ -1695,9 +1695,9 @@ contains
         if (selector <= 0 .or. selector > arena%size) return
         if (.not. arena%has_node_at(selector)) return
         select type (node => arena%entries(selector)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             name = trim(node%name)
-            type is (pointer_assignment_node)
+        type is (pointer_assignment_node)
             expression = node%target_index
             if (node%pointer_index > 0) then
                 if (arena%has_node_at(node%pointer_index)) then
@@ -1797,9 +1797,9 @@ contains
         if (idx <= 0 .or. idx > arena%size) return
         if (.not. arena%has_node_at(idx)) return
         select type (initializer => arena%entries(idx)%node)
-            type is (literal_node)
+        type is (literal_node)
             text = trim(initializer%value)
-            type is (array_literal_node)
+        type is (array_literal_node)
             call get_array_literal_elements(arena, idx, elements)
             text = "(/"
             do i = 1, size(elements)
@@ -1813,7 +1813,7 @@ contains
                     return
                 end if
                 select type (element => arena%entries(elements(i))%node)
-                    type is (literal_node)
+                type is (literal_node)
                     text = text//trim(element%value)
                 class default
                     text = ""
@@ -1962,7 +1962,7 @@ contains
             allocation_object_index > arena%size) return
         if (.not. arena%has_node_at(allocation_object_index)) return
         select type (reference => arena%entries(allocation_object_index)%node)
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             if (reference%base_expr_index <= 0) return
             if (.not. is_component_base(arena, reference%base_expr_index)) return
             if (.not. allocated(reference%arg_indices)) return
@@ -2064,7 +2064,7 @@ contains
         if (idx <= 0 .or. idx > arena%size) return
         if (.not. arena%has_node_at(idx)) return
         select type (node => arena%entries(idx)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             name = node%name
         class default
             return
@@ -2096,7 +2096,7 @@ contains
         supported = .false.
         message = ""
         select type (node => arena%entries(idx)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             name = trim(node%name)
         class default
             message = "unsupported automatic reallocation at line "// &
@@ -2305,7 +2305,7 @@ contains
         do i = 1, arena%size
             if (.not. arena%has_node_at(i)) cycle
             select type (m => arena%entries(i)%node)
-                type is (module_node)
+            type is (module_node)
                 if (.not. allocated(m%procedure_indices)) cycle
                 if (.not. any(m%procedure_indices == procedure_index)) cycle
                 if (.not. allocated(m%declaration_indices)) cycle
@@ -2314,7 +2314,7 @@ contains
                     if (index <= 0 .or. index > arena%size) cycle
                     if (.not. arena%has_node_at(index)) cycle
                     select type (n => arena%entries(index)%node)
-                        type is (use_statement_node)
+                    type is (use_statement_node)
                         call add_use(proc, n)
                     class default
                         cycle
@@ -2351,11 +2351,11 @@ contains
         if (idx <= 0 .or. idx > arena%size) return
         if (.not. arena%has_node_at(idx)) return
         select type (n => arena%entries(idx)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             text = n%name
-            type is (literal_node)
+        type is (literal_node)
             text = n%value
-            type is (binary_op_node)
+        type is (binary_op_node)
             text = simple_expr_text(arena, n%left_index)//trim(n%operator)// &
                 simple_expr_text(arena, n%right_index)
         end select
@@ -2458,9 +2458,9 @@ contains
             return
         end if
         select type (n => arena%entries(idx)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             s%target = n%name
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             allocate (subs(size(n%arg_indices)))
             do i = 1, size(n%arg_indices)
                 subs(i) = lower_expr(arena, n%arg_indices(i), proc, status)
@@ -2611,11 +2611,11 @@ contains
         end if
 
         select type (n => arena%entries(idx)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             out = proc%add_expr(expr_var(n%name))
-            type is (literal_node)
+        type is (literal_node)
             out = proc%add_expr(expr_const(n%value))
-            type is (binary_op_node)
+        type is (binary_op_node)
             if (is_defined_operator(n%operator)) then
                 out = lower_defined_operator(arena, idx, n, proc, status)
                 return
@@ -2643,7 +2643,7 @@ contains
                 if (.not. status%ok) return
                 out = proc%add_expr(expr_binop(trim(n%operator), l, r))
             end block
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             call lower_call_arguments(arena, n%arg_indices, proc, args, &
                 arg_names, status)
             if (.not. status%ok) return
@@ -3038,7 +3038,7 @@ contains
             if (.not. arena%has_node_at(i)) cycle
             if (.not. inside_procedure(arena, i, procedure_index)) cycle
             select type (node => arena%entries(i)%node)
-                type is (if_node)
+            type is (if_node)
                 if (.not. present_callback_condition(arena, &
                     node%condition_index, formal_name)) cycle
                 guard_count = guard_count + 1
@@ -3065,7 +3065,7 @@ contains
             if (.not. arena%has_node_at(i)) cycle
             if (.not. inside_procedure(arena, i, procedure_index)) cycle
             select type (node => arena%entries(i)%node)
-                type is (call_or_subscript_node)
+            type is (call_or_subscript_node)
                 if (.not. same_callback_name(node%name, formal_name)) cycle
                 if (.not. descendant_of_body(arena, i, guard_then)) return
                 supported = .true.
@@ -3078,7 +3078,7 @@ contains
             if (.not. arena%has_node_at(i)) cycle
             if (.not. inside_procedure(arena, i, procedure_index)) cycle
             select type (node => arena%entries(i)%node)
-                type is (identifier_node)
+            type is (identifier_node)
                 if (.not. same_callback_name(node%name, formal_name)) cycle
                 if (descendant_of_body(arena, i, guard_then)) cycle
                 if (descendant_of_condition(arena, i, guard_condition)) cycle
@@ -3099,7 +3099,7 @@ contains
         if (condition_index <= 0 .or. condition_index > arena%size) return
         if (.not. arena%has_node_at(condition_index)) return
         select type (condition => arena%entries(condition_index)%node)
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             if (.not. same_callback_name(condition%name, "present")) return
             if (.not. allocated(condition%arg_indices)) return
             if (size(condition%arg_indices) /= 1) return
@@ -3107,7 +3107,7 @@ contains
             if (argument <= 0 .or. argument > arena%size) return
             if (.not. arena%has_node_at(argument)) return
             select type (actual => arena%entries(argument)%node)
-                type is (identifier_node)
+            type is (identifier_node)
                 matches = same_callback_name(actual%name, formal_name)
             class default
             end select
@@ -3391,7 +3391,7 @@ contains
             if (idx <= arena%size) then
                 if (arena%has_node_at(idx)) then
                     select type (n => arena%entries(idx)%node)
-                        type is (assignment_node)
+                    type is (assignment_node)
                         ! Expression calls do not currently mark this AST node
                         ! with is_keyword_argument; within an actual-argument
                         ! list an assignment node is nevertheless unambiguously
@@ -3408,7 +3408,7 @@ contains
                             return
                         end if
                         select type (target => arena%entries(n%target_index)%node)
-                            type is (identifier_node)
+                        type is (identifier_node)
                             keyword = target%name
                             value_idx = n%value_index
                         class default
@@ -3578,9 +3578,9 @@ contains
         allocate (actuals(0))
         if (.not. arena%has_node_at(idx)) return
         select type (node => arena%entries(idx)%node)
-            type is (subroutine_call_node)
+        type is (subroutine_call_node)
             if (allocated(node%arg_indices)) actuals = node%arg_indices
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             if (allocated(node%arg_indices)) actuals = node%arg_indices
         class default
             return
@@ -3590,7 +3590,7 @@ contains
             if (value_idx > 0 .and. value_idx <= arena%size) then
                 if (arena%has_node_at(value_idx)) then
                     select type (actual => arena%entries(value_idx)%node)
-                        type is (assignment_node)
+                    type is (assignment_node)
                         if (actual%value_index > 0) value_idx = actual%value_index
                     end select
                 end if
@@ -3708,7 +3708,7 @@ contains
             return
         end if
         select type (base => arena%entries(slice%base_node_index)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             base_name = trim(base%name)
         class default
             call refuse_section(arena, idx, &
@@ -3822,10 +3822,10 @@ contains
         if (idx <= 0 .or. idx > arena%size) return
         if (.not. arena%has_node_at(idx)) return
         select type (node => arena%entries(idx)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             decl_idx = proc%decl_index(node%name)
             if (decl_idx > 0) found = proc%decls(decl_idx)%is_array
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             if (node%base_expr_index == 0) then
                 decl_idx = proc%decl_index(node%name)
                 if (decl_idx > 0) then
@@ -3961,7 +3961,7 @@ contains
             if (node_idx <= 0 .or. node_idx > arena%size) cycle
             if (.not. arena%has_node_at(node_idx)) cycle
             select type (node => arena%entries(node_idx)%node)
-                type is (identifier_node)
+            type is (identifier_node)
                 name = node%name
                 decl_idx = proc%decl_index(name)
                 if (decl_idx > 0) then
@@ -4007,7 +4007,7 @@ contains
         if (idx > arena%size) return
         if (.not. arena%has_node_at(idx)) return
         select type (reference => arena%entries(idx)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             ! Continue with the binding lookup below.
         class default
             return
@@ -4024,7 +4024,7 @@ contains
         declaration_is_parameter = .false.
         declaration_is_array = .false.
         select type (declaration => arena%entries(declaration_index)%node)
-            type is (declaration_node)
+        type is (declaration_node)
             declaration_is_parameter = declaration%is_parameter
             declaration_is_array = declaration%is_array
         class default
@@ -4049,7 +4049,7 @@ contains
             if (elements(i) > arena%size) return
             if (.not. arena%has_node_at(elements(i))) return
             select type (literal => arena%entries(elements(i))%node)
-                type is (literal_node)
+            type is (literal_node)
                 read (literal%value, *, iostat=ios) values(i)
                 if (ios /= 0) return
                 if (values(i) <= 0 .or. values(i) > extent) return
@@ -4107,7 +4107,7 @@ contains
             return
         end if
         select type (receiver => arena%entries(idx)%node)
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             if (receiver%base_expr_index /= 0) then
                 status%ok = .false.
                 status%message = "receiver aliases and computed bases are unsupported"
@@ -4263,7 +4263,7 @@ contains
             return
         end if
         select type (literal => arena%entries(idx)%node)
-            type is (literal_node)
+        type is (literal_node)
             if (.not. allocated(literal%value)) then
                 status%ok = .false.
                 status%message = "dynamic receiver indices are unsupported"
@@ -4481,10 +4481,10 @@ contains
         indexed_receiver = .false.
         receiver_index = 0
         select type (receiver_node => arena%entries(access%base_node_index)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             receiver_name = trim(receiver_node%name)
             receiver_decl = proc%decl_index(receiver_name)
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             call validate_indexed_receiver_node(arena, access%base_node_index, &
                 proc, receiver_name, receiver_decl, receiver_index, status)
             if (.not. status%ok) return
@@ -4852,7 +4852,7 @@ contains
         if (actual_index <= 0 .or. actual_index > arena%size) return
         if (.not. arena%has_node_at(actual_index)) return
         select type (node => arena%entries(actual_index)%node)
-            type is (assignment_node)
+        type is (assignment_node)
             value_index = node%value_index
         class default
         end select
@@ -4875,7 +4875,7 @@ contains
         end if
         if (.not. arena%has_node_at(actual_index)) return
         select type (node => arena%entries(actual_index)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             declaration_index = proc%decl_index(node%name)
             if (declaration_index <= 0) return
             if (proc%decls(declaration_index)%is_array) return
@@ -5393,7 +5393,7 @@ contains
         type(select_type_component_dispatch_query_t) :: component_dispatch
 
         select type (node => arena%entries(idx)%node)
-            type is (subroutine_call_node)
+        type is (subroutine_call_node)
             separator = index(trim(node%name), "%")
             if (separator <= 1 .or. separator >= len_trim(node%name)) then
                 call refuse_type_bound(status, node%name, &
@@ -5868,12 +5868,12 @@ contains
         if (idx > arena%size) return
         if (.not. arena%has_node_at(idx)) return
         select type (receiver => arena%entries(idx)%node)
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             if (receiver%base_expr_index /= 0) return
             if (.not. allocated(receiver%name)) return
             receiver_name = trim(receiver%name)
             base_idx = idx
-            type is (array_slice_node)
+        type is (array_slice_node)
             slice = query_array_slice(arena, idx)
             if (.not. slice%found) return
             base_idx = slice%base_node_index
@@ -5881,7 +5881,7 @@ contains
             if (base_idx > arena%size) return
             if (.not. arena%has_node_at(base_idx)) return
             select type (base => arena%entries(base_idx)%node)
-                type is (identifier_node)
+            type is (identifier_node)
                 if (.not. allocated(base%name)) return
                 receiver_name = trim(base%name)
             class default
@@ -6009,7 +6009,7 @@ contains
         if (idx <= 0 .or. idx > arena%size) return
         if (.not. arena%has_node_at(idx)) return
         select type (id => arena%entries(idx)%node)
-            type is (identifier_node)
+        type is (identifier_node)
             do i = 1, proc%n_decls
                 if (.not. allocated(proc%decls(i)%name)) cycle
                 if (.not. same_name(proc%decls(i)%name, id%name)) cycle
@@ -6293,7 +6293,7 @@ contains
         if (trim(arena%entries(path%base_node_index)%node_type) /= &
             "call_or_subscript") return
         select type (owner => arena%entries(path%base_node_index)%node)
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             if (owner%base_expr_index /= 0) then
                 call refuse_component(arena, path%base_node_index, &
                     "allocatable scalar component ownership requires a direct array element", &
@@ -6336,7 +6336,7 @@ contains
             return
         end if
         select type (node => arena%entries(idx)%node)
-            type is (call_or_subscript_node)
+        type is (call_or_subscript_node)
             if (node%base_expr_index <= 0) return
             if (.not. is_component_base(arena, node%base_expr_index)) return
             path_idx = node%base_expr_index

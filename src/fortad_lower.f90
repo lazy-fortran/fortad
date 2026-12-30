@@ -525,7 +525,7 @@ contains
         do i = 1, arena%size
             if (.not. arena%has_node_at(i)) cycle
             select type (node => arena%entries(i)%node)
-                type is (binary_op_node)
+            type is (binary_op_node)
                 call query_defined_operator_into(arena, i, query)
                 ! Refusal facts are already complete from the parsed arena.
                 ! Unknown operand types are different: declarations may need

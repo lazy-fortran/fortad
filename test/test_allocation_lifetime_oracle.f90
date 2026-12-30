@@ -198,7 +198,7 @@ program test_allocation_lifetime_oracle
     write (unit, '(a)') driver
     close (unit)
 
-    call execute_command_line("gfortran -std=f2018 -O2 -o "//dir//"/run "// &
+    call execute_command_line("gfortran -J"//dir//" -std=f2018 -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/reverse_primal.f90 "// &
         dir//"/derivatives.f90 "// &
         dir//"/reverse_derivatives.f90 "//dir//"/driver.f90 > "// &

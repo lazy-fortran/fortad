@@ -104,7 +104,7 @@ program test_type_bound_oracle
     write (unit, '(a)') driver
     close (unit)
 
-    call execute_command_line("gfortran -std=f2018 -O2 -o "//dir//"/run "// &
+    call execute_command_line("gfortran -J"//dir//" -std=f2018 -O2 -o "//dir//"/run "// &
         dir//"/primal.f90 "//dir//"/derivatives.f90 "//dir//"/driver.f90 > "// &
         dir//"/build.log 2>&1", exitstat=stat)
     if (stat /= 0) then
@@ -246,7 +246,7 @@ contains
         write (case_unit, '(a)') case_driver
         close (case_unit)
 
-        call execute_command_line("gfortran -std=f2018 -O2 -o "//case_dir//"/run "// &
+        call execute_command_line("gfortran -J"//case_dir//" -std=f2018 -O2 -o "//case_dir//"/run "// &
             case_dir//"/primal.f90 "//case_dir//"/derivatives.f90 "// &
             case_dir//"/driver.f90 > "//case_dir//"/build.log 2>&1", &
             exitstat=case_stat)
@@ -329,7 +329,7 @@ contains
         write (case_unit, '(a)') case_driver
         close (case_unit)
 
-        call execute_command_line("gfortran -std=f2018 -O2 -o "//case_dir//"/run "// &
+        call execute_command_line("gfortran -J"//case_dir//" -std=f2018 -O2 -o "//case_dir//"/run "// &
             case_dir//"/primal.f90 "//case_dir//"/derivatives.f90 "// &
             case_dir//"/driver.f90 > "//case_dir//"/build.log 2>&1", &
             exitstat=case_stat)
@@ -411,7 +411,7 @@ contains
         write (case_unit, '(a)') case_driver
         close (case_unit)
 
-        call execute_command_line("gfortran -std=f2018 -O2 -o "//case_dir//"/run "// &
+        call execute_command_line("gfortran -J"//case_dir//" -std=f2018 -O2 -o "//case_dir//"/run "// &
             case_dir//"/primal.f90 "//case_dir//"/derivatives.f90 "// &
             case_dir//"/driver.f90 > "//case_dir//"/build.log 2>&1", &
             exitstat=case_stat)
@@ -497,7 +497,7 @@ contains
         write (case_unit, '(a)') case_driver
         close (case_unit)
 
-        call execute_command_line("gfortran -std=f2018 -O2 -o "//case_dir//"/run "// &
+        call execute_command_line("gfortran -J"//case_dir//" -std=f2018 -O2 -o "//case_dir//"/run "// &
             case_dir//"/primal.f90 "//case_dir//"/derivatives.f90 "// &
             case_dir//"/driver.f90 > "//case_dir//"/build.log 2>&1", &
             exitstat=case_stat)

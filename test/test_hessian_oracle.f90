@@ -141,18 +141,18 @@ contains
             "    bad = .false."//nl// &
             "    x = "//xval//nl// &
             "    y = "//yval//nl// &
-        ! Hessian columns via HVP with unit directions.
-        "    call fad_hvp(x, 1.0d0, y, 0.0d0, z, zd, 1.0d0, xb, h11, yb, h21)"//nl// &
+            ! Hessian columns via HVP with unit directions.
+            "    call fad_hvp(x, 1.0d0, y, 0.0d0, z, zd, 1.0d0, xb, h11, yb, h21)"//nl// &
             "    call fad_hvp(x, 0.0d0, y, 1.0d0, z, zd, 1.0d0, xb, h12, yb, h22)"//nl// &
-        ! Gradient must still be right.
-        "    zb = 1.0d0"//nl// &
+            ! Gradient must still be right.
+            "    zb = 1.0d0"//nl// &
             "    call f_vjp(x, y, z, zb, gx1, gy1)"//nl// &
             "    if (abs(gx1 - xb) > 1.0d-12*max(1.0d0, abs(gx1))) then"//nl// &
             "        print *, 'gradient from hvp disagrees', gx1, xb"//nl// &
             "        bad = .true."//nl// &
             "    end if"//nl// &
-        ! Second derivatives against central differences of the gradient.
-        "    h = 1.0d-5"//nl// &
+            ! Second derivatives against central differences of the gradient.
+            "    h = 1.0d-5"//nl// &
             "    zb = 1.0d0"//nl// &
             "    call f_vjp(x + h, y, z, zb, gx1, gy1)"//nl// &
             "    call f_vjp(x - h, y, z, zb, gx2, gy2)"//nl// &
@@ -173,8 +173,8 @@ contains
             "        print *, 'H(2,2) mismatch:', h22, (gy1 - gy2)/(2.0d0*h)"//nl// &
             "        bad = .true."//nl// &
             "    end if"//nl// &
-        ! Symmetry: u^T H v = v^T H u, which finite differences cannot check.
-        "    u1 = 0.83d0; u2 = -0.41d0"//nl// &
+            ! Symmetry: u^T H v = v^T H u, which finite differences cannot check.
+            "    u1 = 0.83d0; u2 = -0.41d0"//nl// &
             "    v1 = 1.27d0; v2 = 0.55d0"//nl// &
             "    call fad_hvp(x, v1, y, v2, z, zd, 1.0d0, xb, hv1, yb, hv2)"//nl// &
             "    call fad_hvp(x, u1, y, u2, z, zd, 1.0d0, xb, hu1, yb, hu2)"//nl// &
