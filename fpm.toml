@@ -34,7 +34,7 @@ kind = "file"
 role = "test-fixture"
 
 [dev-dependencies]
-fortplot = { git = "https://github.com/lazy-fortran/fortplot.git", rev = "f99f3690b54765a74afa3c715d886ffe7534f0b8" }
+fortplot = { git = "https://github.com/lazy-fortran/fortplot.git", rev = "081506b993a8bca163f1c1dd63ef66f1d0cfd060" }
 
 # Builds the listings and figures of the user guide; `fo doc` runs it.
 [[example]]
